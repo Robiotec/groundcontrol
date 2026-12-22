@@ -73,7 +73,7 @@ jobs:
       fail-fast: false
       matrix:
         build_type: ['${{ inputs.build_type || ''Release'' }}']
-        variant: [amd64, arm64, arm64-cross]
+        variant: [amd64]
         include:
           - variant: amd64
             hosted_runner: windows-2022
@@ -82,22 +82,6 @@ jobs:
             preset: Windows
             package: RobiotecGC-installer-AMD64
             gstreamer: true
-
-          - variant: arm64
-            hosted_runner: windows-11-arm
-            host: windows_arm64
-            arch: win64_msvc2022_arm64
-            preset: Windows-arm64
-            package: RobiotecGC-installer-ARM64
-            gstreamer: true
-
-          - variant: arm64-cross
-            hosted_runner: windows-2022
-            host: windows
-            arch: win64_msvc2022_arm64_cross_compiled
-            preset: Windows-arm64
-            package: RobiotecGC-installer-AMD64-ARM64
-            gstreamer: false
 
     defaults:
       run:

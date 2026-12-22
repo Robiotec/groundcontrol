@@ -3,43 +3,15 @@
 from __future__ import annotations
 
 import pytest
-from ci.planning.android_matrix import (
-    LINUX_EMULATOR_JOB,
-    LINUX_JOB,
-    MAC_JOB,
-    WINDOWS_JOB,
-    build_matrix,
-)
+from ci.planning.android_matrix import LINUX_JOB, build_matrix
 
 from .._helpers import load_workflow
 
 
-@pytest.mark.parametrize(
-    ("is_pr", "expected"),
-    [
-        (
-            True,
-            [
-                (LINUX_JOB, "arm64-v8a", "arm64-v8a"),
-                (MAC_JOB, "arm64-v8a", "arm64-v8a"),
-                (LINUX_EMULATOR_JOB, "x86_64", "x86_64"),
-            ],
-        ),
-        (
-            False,
-            [
-                (LINUX_JOB, "arm64-v8a;armeabi-v7a", "arm64-v8a-armeabi-v7a"),
-                (MAC_JOB, "arm64-v8a", "arm64-v8a"),
-                (WINDOWS_JOB, "arm64-v8a", "arm64-v8a"),
-                (LINUX_EMULATOR_JOB, "x86_64", "x86_64"),
-            ],
-        ),
-    ],
-)
-def test_build_matrix_preserves_hosts_and_shipped_abis(is_pr, expected) -> None:
+@pytest.mark.parametrize("is_pr", [True, False])
+def test_build_matrix_ships_only_arm64_v8a(is_pr) -> None:
     assert build_matrix(is_pr) == [
-        {**leg, "android_abis": abis, "artifact_abi_suffix": suffix}
-        for leg, abis, suffix in expected
+        {**LINUX_JOB, "android_abis": "arm64-v8a", "artifact_abi_suffix": "arm64-v8a"}
     ]
 
 
@@ -51,9 +23,8 @@ def test_matrix_abi_identity_is_canonical_and_does_not_mutate_templates() -> Non
         abis = leg["android_abis"]
         assert isinstance(abis, str)
         assert leg["artifact_abi_suffix"] == "-".join(sorted(abis.split(";")))
-    for template in (LINUX_JOB, MAC_JOB, WINDOWS_JOB, LINUX_EMULATOR_JOB):
-        assert "android_abis" not in template
-        assert "artifact_abi_suffix" not in template
+    assert "android_abis" not in LINUX_JOB
+    assert "artifact_abi_suffix" not in LINUX_JOB
 
 
 def test_workflow_upload_identity_tracks_configured_abis_without_renaming_payloads() -> None:
@@ -72,7 +43,7 @@ def test_workflow_upload_identity_tracks_configured_abis_without_renaming_payloa
     )
     assert upload["with"]["artifact-name"] == "${{ env.PACKAGE }}.apk"
     assert upload["with"]["subject-name"] == "${{ env.PACKAGE }}-${{ matrix.host }}"
-    assert upload["with"]["publish"] == "${{ matrix.primary }}"
+    assert upload["with"]["publish"] == "false"
     assert upload["if"] == "${{ !matrix.emulator }}"
     assert steps["Deploy to Play Store"]["with"]["releaseFiles"] == (
         "${{ runner.temp }}/build/${{ env.PACKAGE }}.apk"
@@ -83,19 +54,9 @@ def test_workflow_upload_identity_tracks_configured_abis_without_renaming_payloa
         "${{ fromJSON(needs.changes.outputs.matrix) }}"
     )
 
-    names = [
-        {
-            leg["host"]: f"{env['PACKAGE']}-{leg['host']}-{leg['artifact_abi_suffix']}"
-            for leg in build_matrix(is_pr)
-            if not leg["emulator"]
-        }
-        for is_pr in (True, False)
-    ]
-    pr, push = names
-    assert pr["linux"] == "QGroundControl-linux-arm64-v8a"
-    assert push["linux"] == "QGroundControl-linux-arm64-v8a-armeabi-v7a"
-    assert pr["linux"] != push["linux"]
-    assert pr["mac"] == push["mac"] == "QGroundControl-mac-arm64-v8a"
+    (leg,) = build_matrix(is_pr=False)
+    name = f"{env['PACKAGE']}-{leg['host']}-{leg['artifact_abi_suffix']}"
+    assert name == "RobiotecGC-linux-arm64-v8a"
 
 
 def test_legs_carry_runner_fields() -> None:

@@ -85,7 +85,7 @@ jobs:
 
     env:
       BUILD_TYPE: ${{ inputs.build_type || 'Release' }}
-      PACKAGE: QGroundControl
+      PACKAGE: RobiotecGC
       QT_ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/deploy/android/android_release.keystore
       QT_ANDROID_KEYSTORE_ALIAS: QGCAndroidKeyStore
       # Same-repo PRs (including Renovate) would otherwise receive the release keystore password;
@@ -207,7 +207,7 @@ jobs:
             ${{ runner.temp }}/build/qgc-build-retry.log
             ${{ runner.temp }}/build/CMakeFiles/CMakeConfigureLog.yaml
             ${{ runner.temp }}/build/.ninja_log
-            ${{ runner.temp }}/build/android-QGroundControl-deployment-settings.json
+            ${{ runner.temp }}/build/android-RobiotecGC-deployment-settings.json
           if-no-files-found: ignore
           retention-days: 7
 
@@ -306,7 +306,8 @@ jobs:
           artifact-name: ${{ env.PACKAGE }}.apk
           package-name: ${{ format('{0}-{1}-{2}', env.PACKAGE, matrix.host, matrix.artifact_abi_suffix) }}
           subject-name: ${{ env.PACKAGE }}-${{ matrix.host }}
-          publish: ${{ matrix.primary }}
+          # RobiotecGC is not one of the packages QGroundControl publishes.
+          publish: 'false'
           job-id: ${{ job.check_run_id }}
 
       - name: Attest and Upload App Bundle
