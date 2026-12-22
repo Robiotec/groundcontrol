@@ -68,16 +68,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arch: linux_gcc_arm64
-            runson_runner: linux-arm64-builder
-            hosted_runner: ubuntu-24.04-arm
-            package: QGroundControl-aarch64
-            host: linux_arm64
-
           - arch: linux_gcc_64
             runson_runner: linux-x64-builder-60gb
             hosted_runner: ubuntu-24.04
-            package: QGroundControl-x86_64
+            package: RobiotecGC-x86_64
             host: linux
 
     defaults:
@@ -135,13 +129,13 @@ jobs:
       - name: Verify Executable
         uses: ./.github/actions/verify-executable
         with:
-          binary-path: ${{ runner.temp }}/build/Release/QGroundControl
+          binary-path: ${{ runner.temp }}/build/Release/RobiotecGC
 
       - name: Analyze binary size
         if: matrix.arch == 'linux_gcc_64'
         run: |
           python3 "${GITHUB_WORKSPACE}/tools/ci/reporting/size_analysis.py" \
-            --binary "${RUNNER_TEMP}/build/Release/QGroundControl" --install-bloaty
+            --binary "${RUNNER_TEMP}/build/Release/RobiotecGC" --install-bloaty
 
       - name: Create AppImage
         working-directory: ${{ runner.temp }}/build
@@ -171,7 +165,8 @@ jobs:
           # appimagetool writes the update file when update information is embedded. It goes
           # to the tag's GitHub Release, which is where that information tells an updater to look.
           companion-path: ${{ env.QGC_APPIMAGE_UPDATE_INFORMATION != '' && format('{0}/build/{1}.AppImage.zsync', runner.temp, matrix.package) || '' }}
-          publish: 'true'
+          # RobiotecGC is not one of the packages QGroundControl publishes.
+          publish: 'false'
           job-id: ${{ job.check_run_id }}
 
       - name: Debug failed runner
@@ -225,7 +220,7 @@ jobs:
       - name: Download AppImage
         uses: actions/download-artifact@v8
         with:
-          name: QGroundControl-x86_64
+          name: RobiotecGC-x86_64
           path: ${{ runner.temp }}/appimage
 
       - name: Boot AppImage in ${{ matrix.distro }}
@@ -233,7 +228,7 @@ jobs:
           IMAGE: ${{ matrix.image }}
         run: >-
           python3 "${GITHUB_WORKSPACE}/tools/ci/packaging/appimage_container_boot.py"
-          --appimage "${RUNNER_TEMP}/appimage/QGroundControl-x86_64.AppImage" --image "${IMAGE}"
+          --appimage "${RUNNER_TEMP}/appimage/RobiotecGC-x86_64.AppImage" --image "${IMAGE}"
 
   debug-validation:
     name: ${{ matrix.mode == 'coverage' && 'Test + Coverage linux_gcc_64 Debug' || 'Sanitizers linux_gcc_64 Debug (ASan+UBSan)' }}
