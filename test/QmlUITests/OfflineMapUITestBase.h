@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 #include <QtCore/QByteArray>
 #include <QtCore/QList>
 #include <QtCore/QString>
@@ -79,9 +81,11 @@ protected:
     /// and deterministic (the restored shared view can be a whole-earth viewport)
     static bool zoomEditorMapTo(QQuickItem* editor, const QGeoCoordinate& center, double zoomLevel);
 
-    /// Serves tile downloads during a test; outlives the tile sets that are handed its pointer
-    CannedNetworkAccessManager _cannedTileServer;
+    /// Serves tile downloads during a test; outlives the tile sets that are handed its pointer.
+    /// Created on first use: suites are constructed before main(), when Qt Network has no application yet.
+    CannedNetworkAccessManager& cannedTileServer();
 
 private:
+    std::unique_ptr<CannedNetworkAccessManager> _cannedTileServer;
     QList<quint64> _createdSetIDs;
 };

@@ -49,6 +49,14 @@ void OfflineMapUITestBase::cleanup()
     QmlUITestBase::cleanup();
 }
 
+CannedNetworkAccessManager& OfflineMapUITestBase::cannedTileServer()
+{
+    if (!_cannedTileServer) {
+        _cannedTileServer = std::make_unique<CannedNetworkAccessManager>();
+    }
+    return *_cannedTileServer;
+}
+
 quint64 OfflineMapUITestBase::seedTileSet(const SeededTileSet& spec)
 {
     getQGCMapEngine()->ensureInitialized();
