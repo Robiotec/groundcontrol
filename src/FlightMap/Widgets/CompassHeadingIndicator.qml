@@ -1,7 +1,6 @@
 import QtQuick
 
 import QGroundControl
-import QGroundControl.Controls
 
 Canvas {
     id:                 control
@@ -22,7 +21,7 @@ Canvas {
 
     onPaint: {
         var ctx = getContext("2d")
-        ctx.strokeStyle = simplified ? "#ffa500" : _qgcPal.text
+        ctx.strokeStyle = simplified ? "#ffa500" : _qgcPal.textPrimary
         ctx.fillStyle = "#ffa500"
         ctx.lineWidth = 1
         ctx.beginPath()

@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
 import QGroundControl
@@ -113,6 +112,20 @@ ToolIndicatorPage {
                 Layout.fillWidth: true
                 Layout.columnSpan: 2
                 spacing: 0
+
+                QGCButton {
+                    objectName: "toolbar_updateButton"
+                    small: true
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.bottomMargin: ScreenTools.defaultFontPixelHeight / 2
+                    text: qsTr("Update")
+                    primary: true
+                    visible: QGroundControl.newStableVersion !== ""
+                    onClicked: {
+                        mainWindow.closeIndicatorDrawer()
+                        Qt.openUrlExternally(QGroundControl.corePlugin.stableDownloadUrl)
+                    }
+                }
 
                 QGCLabel {
                     id: versionLabel

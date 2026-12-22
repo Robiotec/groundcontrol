@@ -3,7 +3,8 @@
 # Application, vehicle, and user preference settings management
 # ============================================================================
 
-target_sources(${CMAKE_PROJECT_NAME}
+target_sources(
+    ${CMAKE_PROJECT_NAME}
     PRIVATE
         ADSBVehicleManagerSettings.cc
         ADSBVehicleManagerSettings.h
@@ -25,6 +26,8 @@ target_sources(${CMAKE_PROJECT_NAME}
         FlyViewSettings.h
         GimbalControllerSettings.cc
         GimbalControllerSettings.h
+        GPSCorrectionSettings.cc
+        GPSCorrectionSettings.h
         JoystickManagerSettings.cc
         JoystickManagerSettings.h
         JoystickSettings.cc
@@ -39,6 +42,8 @@ target_sources(${CMAKE_PROJECT_NAME}
         OfflineMapsSettings.h
         PlanViewSettings.cc
         PlanViewSettings.h
+        PositionReceiverSettings.cc
+        PositionReceiverSettings.h
         RemoteIDSettings.cc
         RemoteIDSettings.h
         RTKSettings.cc
@@ -62,13 +67,12 @@ target_sources(${CMAKE_PROJECT_NAME}
 # ----------------------------------------------------------------------------
 # APM-Specific Settings
 # ----------------------------------------------------------------------------
-if(NOT QGC_DISABLE_APM_MAVLINK)
-    target_sources(${CMAKE_PROJECT_NAME}
-        PRIVATE
-            APMMavlinkStreamRateSettings.cc
-            APMMavlinkStreamRateSettings.h
-    )
-endif()
+target_sources(
+    ${CMAKE_PROJECT_NAME}
+    PRIVATE
+        APMMavlinkStreamRateSettings.cc
+        APMMavlinkStreamRateSettings.h
+)
 
 # ----------------------------------------------------------------------------
 # Settings Definition Resources

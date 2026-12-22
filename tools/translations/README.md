@@ -1,76 +1,70 @@
 # QGroundControl string translations
 
-QGC uses the standard Qt Linguist mechanism for string translation, sourced through a crowd-sourced
-[Crowdin project](https://crowdin.com/project/qgroundcontrol).
+QGC uses Qt Linguist, with translations crowd-sourced on
+[Crowdin](https://crowdin.com/project/qgroundcontrol). Add a new language in the Crowdin settings.
 
-## Crowdin integration
+Crowdin's GitHub integration ([`crowdin.yml`](../../crowdin.yml)) syncs `qgc.ts` and `qgc-json.ts` daily and
+opens a pull request with new translations.
 
-Crowdin synchronizes `qgc.ts` once a day, picking up new changes automatically and opening a pull
-request with the resulting translations.
+## Updating source files
 
-### Adding a new language
-
-Add the language from the Crowdin settings.
-
-### Updating base translation files during the release cycle
-
-The `lupdate.yml` workflow runs every Sunday to regenerate the `.ts` source files and open a PR with
-any changes. Trigger it manually from the Actions tab, or run it locally from the repo root:
+The `lupdate.yml` workflow regenerates the `.ts` source files every Sunday (or on manual dispatch) and opens a
+pull request. Locally:
 
 ```bash
-python3 tools/translations/qgc_lupdate.py
+just translations           # qgc_lupdate.py: lupdate, JSON extraction, pseudo-localized `eo` catalogs
+just translations --check   # Only report bad tr() calls; leaves translation files untouched
 ```
 
-Crowdin picks these up and submits translations back as they become available.
+`lupdate` comes from `QT_ROOT_DIR`, a standard Qt install, or `PATH`. The script fails on a `tr()` call that
+`lupdate` rejects or cannot extract, which would break every later weekly update, so Linux CI runs `--check` on
+pull requests.
 
-## C++ and QML code strings
+## C++ and QML strings
 
-Use the standard Qt `tr()` (C++) and `qsTr()` (QML) mechanisms.
+Use `tr()` (C++) and `qsTr()` (QML). These `tr()` forms fail:
 
-## Translating strings in JSON files
+- In a class with neither `Q_OBJECT` nor `Q_DECLARE_TR_FUNCTIONS(ClassName)`.
+- Outside a class; use `QCoreApplication::translate("ClassName", "...")`.
+- Through an object (`object->tr()`); use `ClassName::tr("...")`.
 
-QGC stores metadata in JSON files that also need translation. The
-[JSON parser](https://github.com/mavlink/qgroundcontrol/blob/master/tools/translations/qgc_lupdate_json.py)
-finds every JSON file in the source tree, extracts translatable strings, and emits a Qt `.ts`
-localization file. To mark which strings to translate, add keys at the root object level.
+## JSON strings
 
-> **Important:** JSON files may not share a name — the filename is the translation-lookup context and
-> must be unique (duplicates raise a parser error). The root filename must also match the Qt resource
-> alias, because the parser sees filesystem names while QGC C++ reads files through the Qt resource
-> system (which sees the alias path).
+[`qgc_lupdate_json.py`](qgc_lupdate_json.py) extracts translatable strings from the JSON metadata files under
+`src/`.
 
-### Known file types
+> **Important:** JSON filenames must be unique, because the filename is the translation context. The filename
+> must also match the file's Qt resource alias, because QGC reads it by alias.
 
-The parser supports two known types. Set a root `fileType` key to `MAVCmdInfo` or `FactMetaData` to
-apply its default instructions:
+Set a root `fileType` of `MAVCmdInfo` or `FactMetaData` to use these defaults:
 
-```json
-// MAVCmdInfo
-"translateKeys": "label,enumStrings,friendlyName,description",
-"arrayIDKeys":   "rawName,comment"
+| `fileType` | `translateKeys` | `arrayIDKeys` |
+| --- | --- | --- |
+| `MAVCmdInfo` | `label,enumStrings,friendlyName,description` | `rawName,comment` |
+| `FactMetaData` | `shortDescription,longDescription,enumStrings` | `name` |
 
-// FactMetaData
-"translateKeys": "shortDescription,longDescription,enumStrings",
-"arrayIDKeys":   "name"
-```
+Otherwise set the root keys yourself: `translateKeys` (comma-separated keys to translate) and `arrayIDKeys`
+(per-element keys that identify an array entry, to give the translator context).
 
-### Manual parser instructions
-
-Omit `fileType` and set these root keys as needed:
-
-- `translateKeys` — comma-separated list of keys to translate.
-- `arrayIDKeys` — for arrays, the per-element key(s) whose value uniquely identifies an entry, so the
-  translator gets meaningful context instead of a bare array index.
-
-### Disambiguation
-
-When two equal strings in the same file need different translations, prefix the value with a
-disambiguation marker:
+To translate equal strings in one file differently, add a note to the translator before the string:
 
 ```json
 "foo": "#loc.disambiguation#This is the foo version of baz#baz"
-"bar": "#loc.disambiguation#This is the bar version of baz#baz"
 ```
 
-Here `baz` is the shared string; `#loc.disambiguation#...#` carries a note to the translator, with the
-actual string following the final `#`.
+## Placeholder check
+
+`check_placeholders.py` fails when a new or changed translation doesn't keep the source's set of placeholders
+(`%1`-`%99`, `%L1`-`%L99`, `%n`, `%Ln`) or has a malformed one (`% 1`, `%0`, `%100`). Reordering and repeating
+are allowed. Unchanged defects are ignored, as are vanished, obsolete, and empty translations; nonempty
+unfinished ones are checked because `lrelease` ships them. It runs as the `qt-translation-placeholders`
+pre-commit hook, including on Crowdin pull requests.
+
+```bash
+uv run --directory tools --group scripts python -m translations.check_placeholders --base-ref HEAD
+uv run --directory tools --group scripts python -m translations.check_placeholders \
+    --base-ref origin/master translations/qgc_source_ko_KR.ts
+```
+
+Catalog paths are repository-relative. `--base-ref` is the exact baseline, not a merge base; it defaults to
+`PRE_COMMIT_FROM_REF`, else `HEAD`, and `EMPTY` checks every message.

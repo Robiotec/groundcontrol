@@ -1,6 +1,6 @@
 <!DOCTYPE RCC>
 <RCC>
-  <qresource prefix="/qmlimages">
+  <qresource prefix="/Custom/qmlimages">
     <file alias="APM/BrandImage">resources/brand/firmware.png</file>
     <file alias="PlanCreator/BlankPlanCreator.png">resources/images/BlankPlanCreator.png</file>
     <file alias="PlanCreator/CorridorScanPlanCreator.png">resources/images/CorridorScanPlanCreator.png</file>
@@ -10,7 +10,7 @@
     <file alias="vehicleArrowOpaque.svg">resources/assets/arrow.svg</file>
     <file alias="vehicleArrowOutline.svg">resources/assets/arrow.svg</file>
   </qresource>
-  <qresource prefix="/res">
+  <qresource prefix="/Custom/res">
     <file alias="qgroundcontrol.ico">resources/brand/medium_256.ico</file>
     <file alias="QGCLogoFull.svg">resources/brand/logotipo.svg</file>
     <file alias="QGCLogoBlack.svg">resources/brand/logotipo_min.svg</file>

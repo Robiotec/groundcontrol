@@ -2,179 +2,88 @@
 
 This page highlights user-facing changes since the last stable release (V5.1).
 
+## Fly View Map
+
+Fly View now uses the GeoMap 2D/3D map, with your selected map imagery draped over terrain elevation and Google Earth-style camera controls.
+It displays vehicles, the active vehicle's mission, the flown flight path, and launch and ground station locations.
+With several vehicles connected, only the active vehicle's mission is drawn, where the earlier map drew the mission of every vehicle.
+Map click actions work in both 2D and 3D. See [Fly View Map](../fly_view/geoview.md) for details.
+
 ## Fly View
 
-### Toolbar Improvements
+### Click to ROI Altitude
 
-- Individual toolbar dropdowns can now be expanded to show app/vehicle settings useful during flight, reducing the need to navigate to Vehicle Configuration or Application Settings between flights.
-- **Flight Modes**: Configurable list allows you to remove unused flight modes from the toolbar.
-- **Battery**: Dynamic bars with configurable thresholds (100%, Config 1, Config 2, Low, Critical).
-- The **GPS/RTK GPS** indicator now shows RTK correction link status even when no vehicle is connected, making it easier to verify RTK base station reception before flight. A separate **GPS Resilience** indicator appears when the vehicle reports GPS spoofing or jamming state, with per-GPS details in the dropdown.
+The **ROI at location** map click action now supports setting the ROI altitude.
+An altitude slider (meters above home, defaulting to 0 = ground level) is shown before you confirm the ROI, so the vehicle can point at an elevated target instead of only ground points.
 
-### Instrument Selection
+### Vehicle Messages Read/Unread
 
-Right-click on desktop or long-press on mobile to switch between different instrument clusters.
+Vehicle messages now have a read/unread state. Unread messages are shown in bold in the **Flight Status** indicator's message list.
+Press **Mark as Read** to mark them read while keeping the messages, instead of having to delete them. **Clear** still deletes them.
+See [Vehicle Messages](../fly_view/fly_view_toolbar.md#vehicle-messages) for details.
 
-### Camera UI Rework
+### Flight Status Severity Label
 
-The camera management code and UI have been significantly reworked.
-The camera UI now correctly respects camera capability flags and modes, and behavior is more consistent across different camera types and configurations.
+The red count of critical messages on the **Flight Status** indicator is replaced by a label showing the most severe issue: **Error**, **Warning** or **Info**.
+It combines unread vehicle messages, health and arming checks, and an incomplete pre-flight checklist, so it stays shown until those issues are resolved, not just until messages are marked read.
+See [Flight Status Badges](../fly_view/fly_view_toolbar.md#flight-status-badges) for details.
 
-### Guided Mode and Multi-Vehicle
+## Maps
 
-- Better support for Guided GoTo Location, Orbit, and Fixed Wing Loiter.
-- Multi-vehicle support improvements: configurable telemetry display and better support for applying actions to all vehicles.
+### iOS: Clear the Map Cache After Updating
 
-## Plan View
+Map tiles cached by V5.1 on iOS are stored under different map type numbers than this version uses.
+After updating, the map can show tiles of a different map type than the one selected, and offline tile sets are listed under the wrong map type.
+Terrain elevation is not affected.
 
-### Toolbar Rework
+To fix this, delete the cache once: in **Application Settings > Maps**, under **Offline Maps**, open **Default Tile Set** and press **Delete**.
+This also deletes the tile sets you created, so download those again afterwards.
+See [Maps](../settings_view/maps.md#offline-maps) for details. Other platforms are not affected.
 
-The Plan View toolbar has been completely reworked:
+### Max Memory Cache Setting Removed
 
-- Explicit **Open**, **Save**, **Upload**, and **Clear** buttons replace the old File tool button.
-- Vehicle upload and storage status are shown directly in the toolbar.
-- **Save** and **Upload** buttons are highlighted when there are unsaved or un-uploaded changes.
-- A hamburger menu (☰) provides additional options such as Save as KML and Download from vehicle.
-- Plan creation from a template has moved to the right panel and is shown only when the plan is empty.
+The **Max memory cache** setting is removed from the Maps settings. It applied to the earlier map only.
 
-### Mission Status Panel
+### Terrain Elevation From QGroundControl's Own Terrain Tiles
 
-A new collapsible **Mission Status** panel at the bottom of the Plan View shows terrain profile and mission statistics (distance, time, maximum altitude).
-Switchable sub-panels let you toggle between terrain data and mission stats.
+Terrain heights for mission planning, the terrain profile and the terrain sent to a vehicle now come from QGroundControl's own terrain tiles, built from the Copernicus DEM. The GeoMap engine renders from the same tiles.
 
-### Click-to-Set Home Position
+- **Planned heights can change.** A height is now interpolated between the data points around it, where it used to be that of the nearest 30 m cell, and the earlier source differs from the Copernicus DEM on steep terrain. On flat and moderate terrain heights stay within about a meter. On very steep terrain they can move by 10 m or more: check existing plans that use terrain heights there.
+- **The Elevation Provider setting is removed.** There is one source of terrain elevation.
+- **Offline elevation tile sets serve planning.** **Fetch elevation data** in a new offline tile set downloads these tiles, which give mission planning, a vehicle's terrain and the GeoMap engine their terrain without an internet connection.
+- **Elevation tile sets from V5.1 are removed.** They hold data of the earlier source. The first start of this version removes them and names them in a message: create them again.
 
-The home position in Plan View is now set by an explicit first click on the map rather than tracking the map center.
-Mission editing tools (Takeoff, Waypoint, Pattern, Land, ROI) are disabled until the home position is placed, preventing accidentally placing items before the reference point is defined.
+See [Offline Terrain Elevation](../settings_view/maps.md#offline-terrain-elevation) for details.
 
-### Plan Templates with Vehicle Class Filtering
+## Telemetry Logs
 
-The Plan Creator now filters available plan templates by vehicle class (multirotor, fixed wing, VTOL, rover, sub), showing only templates compatible with the connected or configured vehicle.
+### Log Files Named for Flight Start
 
-### Multiple Fixed Wing Landing Sequences
+Telemetry logs (`.tlog`) are now named for the time recording started, instead of the time the log was saved at disconnect.
+See [Telemetry Logs from Vehicle](../settings_view/general.md#telemetry_logs) for details.
 
-Multiple fixed wing landing sequences can now be planned for landings at different locations.
+## Custom Builds
 
-## Vehicle Configuration
+### Fly View Map Items
 
-Vehicle Configuration has been renamed from Vehicle Setup and is now intended mainly for initial vehicle design and configuration, not changes between flights.
+`QGCCorePlugin::customMapItems` is removed, because Fly View no longer displays QtLocation map items.
+Custom builds must provide GeoMap items through `customGeoMapItems` and replace any custom layer code that adds QtLocation items directly to the map.
+See [Fly View Customization](../../qgc-dev-guide/custom_build/fly_view.md#map-items).
 
-### Parameter Editor — Mission Planner File Import
+### Qt Location Map Removed
 
-The parameter diff dialog can now load Mission Planner `.param` files (whitespace-separated 5-column format) in addition to the existing QGC `.params` format.
-Select a `.param` file using the new **Mission Planner Files (\*.param)** filter in the load dialog; differences from the vehicle's current values are shown as usual before any changes are applied.
+The `FlightMap` QML control and the `QGroundControl` Qt Location map plugin are removed: every map in QGC is now a GeoMap.
+Custom QML which uses `FlightMap`, or a Qt Location `Map` with `Plugin { name: "QGroundControl" }`, must move to `GeoMapView` (`src/GeoMap/GeoMapView.qml`), and its Qt Location map items to GeoMap items.
+The `HeightIndicator` QML control is removed with it: `GeoMapMissionHeightBadge` (`src/GeoMap/GeoMapMissionHeightBadge.qml`) is its GeoMap equivalent.
+`QGeoFileTileCacheQGC` and `QGeoTileFetcherQGC` are removed as well: custom C++ uses `QGCMapEngine::cacheTile`, `QGCMapEngine::createFetchTileTask` and `UrlFactory::getNetworkRequest`.
+The map tile code moved from `src/QtLocationPlugin` to `src/MapTiles`. Its log categories are now named `MapTiles.*`, and the `UrlFactory` functions lost the `Qt` in their names (`getQtMapIdFromProviderType` is `getMapIdFromProviderType`, `getMapProviderFromQtMapId` is `getMapProviderFromMapId`, `getProviderTypeFromQtMapId` is `getProviderTypeFromMapId`).
 
-### ArduPilot — Servo Outputs
+### Terrain Query Classes Replaced
 
-A new **Servo Outputs** page provides real-time visualization and configuration of servo outputs for ArduPilot vehicles:
+`TerrainAtCoordinateQuery`, `TerrainPathQuery`, `TerrainPolyPathQuery` and `TerrainAreaQuery` are removed, along with the `elevationMapProvider` setting and `QGroundControl.elevationProviderName`.
+Custom code that needs terrain heights uses `TerrainElevation` (`src/Terrain/TerrainElevation.h`): `requestHeights` and `requestPathHeights` answer through a callback, and `heightsIfLoaded` answers at once.
 
-- Live PWM output bars updated in real time.
-- Per-channel function assignment, direction reversal, and min/max/trim PWM editing.
+### Custom Settings Pages
 
-### ArduPilot — Scripting
-
-A new **Scripting** page lets you manage Lua scripts on ArduPilot vehicles directly from QGroundControl:
-
-- Browse, upload, and delete scripts stored on the vehicle via MAVLink FTP.
-- No need for a separate file manager or SD card access.
-
-### ArduPilot — Safety Failsafe Modernization
-
-The ArduPilot Safety setup page has been modernized with vehicle-specific failsafe sections for Copter, Plane, and Rover.
-Controls use consistent slider and radio-button patterns, and a new `FactBitMaskCheckBoxSlider` control makes bitmask parameters much easier to configure.
-
-### ArduPilot — Logging Configuration
-
-A new **Logging** page lets you configure ArduPilot logging parameters directly from QGroundControl, including storage backends (`LOG_BACKEND_TYPE`), data group bitmasks (`LOG_BITMASK`), rate limits, and disarmed logging options.
-
-### Joystick — Manual Control Extensions
-
-Full support for MAVLink manual control extensions has been added to the Joystick configuration:
-
-- Improved settings read/write with validation.
-- Improved logging.
-
-:::warning
-Joystick settings from earlier versions are not migrated; joysticks will need to be re-calibrated and re-enabled after updating.
-:::
-
-## Application Settings
-
-### Searchable Settings and Vehicle Config
-
-Both the Application Settings pages and the Vehicle Config sidebar now have a **keyword search** field.
-Typing a word filters the visible sections across all pages, making it much faster to find a specific setting without knowing which page it lives on.
-
-### JSON-Driven Settings UI
-
-All Application Settings pages are now generated from JSON metadata rather than hand-coded QML.
-Settings are organized into collapsible sections with consistent layout.
-
-### MAVLink Actions
-
-New and updated MAVLink Actions support in Fly View settings.
-
-### Settings Override Files
-
-Application settings can now be overridden using [Settings Override Files](../../qgc-dev-guide/file_formats/settings_override.md) placed in the `Settings` subdirectory of the [Application Load/Save Path](../settings_view/general.md#load_save_path).
-These JSON files can change setting defaults, force settings to fixed values, hide settings from the UI, and adjust metadata such as min/max ranges — without requiring a custom build.
-
-### Virtual Joystick
-
-Virtual Joystick now supports left-handed mode.
-
-### NTRIP RTK Correction Link
-
-QGroundControl now includes a built-in NTRIP client for streaming RTK correction data to the vehicle.
-Configure the NTRIP server, mount point, and credentials in Application Settings; QGroundControl connects and forwards corrections automatically.
-
-### MAVLink 2 Message Signing
-
-The Telemetry settings page now includes a **MAVLink 2 Signing** section.
-Signing cryptographically authenticates all messages between QGroundControl and the vehicle, preventing unauthorized command injection.
-Keys are created by entering a friendly name and passphrase; only the SHA-256 hash is stored.
-
-### Configurable Stream Rates (ArduPilot)
-
-Configurable telemetry stream rate support for ArduPilot vehicles.
-
-## Analysis & Logs
-
-### Log Viewer
-
-The Log Viewer (**Analyze > Log Viewer**) is a new unified post-flight analysis tool that supports three log formats:
-
-- **ArduPilot DataFlash** (`.bin` / `.log`) — field charting, GPS flight path map, parameter inspection, and status messages.
-- **PX4 ULog** (`.ulg`) — same capabilities using PX4 log format.
-- **MAVLink Telemetry** (`.tlog`) — playback with speed control, seek slider, and live MAVLink Inspector.
-
-The Charting tab lets you select any logged field for time-series plotting with zoom and a value popup showing current, minimum, and maximum values.
-The Map tab shows the GPS flight path auto-fitted to the screen with an altitude mini-chart below it; clicking or dragging on the altitude chart moves a position marker on the map.
-The Parameters tab lists all recorded parameters with a "changed only" filter.
-
-### Onboard Logs — FTP Download
-
-A new **Onboard Logs (FTP)** tab in Analyze View downloads logs from the vehicle using the MAVLink FTP protocol, providing a dedicated FTP path alongside the existing legacy log download method.
-
-## General
-
-### Touch Screen UI Updates
-
-Focused UI updates for smaller touch screens used by integrated controllers such as Herelink:
-
-- New slider controls for value entry.
-- Better touch support for various controls.
-
-### MAVLink v1 Removed
-
-Support for the legacy MAVLink v1 message protocol has been removed.
-QGroundControl now requires MAVLink v2.
-
-### Qt Framework Update
-
-The Qt framework has been updated from 6.8.3 to 6.10.1, and the charting library has been migrated from the deprecated Qt Charts to the new Qt Graphs module.
-
-### Build System
-
-The build system has been fully converted to CMake (qmake is no longer supported).
-GStreamer support updated to 1.22.
+Custom builds can now add their own pages to Application Settings, and replace, reposition, or remove the stock pages, using the same JSON-driven page generation as regular QGC — no hand-written settings QML required.
+See [Generated Settings Pages](../../qgc-dev-guide/views/settings_generation.md#custom-build-settings-pages) in the developer guide for details.

@@ -1,424 +1,295 @@
 # QGroundControl Unit Testing
 
-> Agent guidance (naming, review process, architecture patterns) lives in [AGENTS.md](../AGENTS.md);
-> this doc covers the test framework itself.
+Tests are Qt `QObject` classes built into the application in test builds (`QGC_BUILD_TESTING`, on by default in Debug).
+Each subclasses a base class below and self-registers with `UT_REGISTER_TEST`; there is no central list to update.
+Agent guidance (naming, review process, architecture patterns) lives in [AGENTS.md](../AGENTS.md).
 
-## Table of Contents
-
-- [Quick Start](#quick-start)
-- [Test Framework Overview](#test-framework-overview)
-  - [Base Test Classes](#base-test-classes)
-- [Writing Tests](#writing-tests)
-  - [Test Quality](#test-quality)
-  - [Basic Test Class](#basic-test-class)
-  - [Data-Driven Tests](#data-driven-tests-default-for-permutations)
-  - [Register in CMakeLists.txt](#register-in-cmakeliststxt)
-  - [CTest Labels & Timeouts](#ctest-labels--timeouts)
-  - [Wait/Timeout Helpers](#waittimeout-helpers)
-- [Running Tests](#running-tests)
-  - [Via CTest](#via-ctest)
-  - [Via `just`](#via-just)
-  - [Via the QGroundControl Binary](#via-the-qgroundcontrol-binary-unittest-build)
-  - [Convenience Targets](#convenience-targets)
-  - [Category-Specific Targets](#category-specific-targets)
-  - [QML Test Split](#qml-test-split)
-  - [JUnit XML Output](#junit-xml-output)
-- [MultiSignalSpy](#multisignalspy)
-- [Code Coverage](#code-coverage)
-- [Sanitizers](#sanitizers)
-- [Debugging Test Failures](#debugging-test-failures)
-
-## Quick Start
+## Running Tests
 
 ```bash
-# Configure and build with tests enabled
-cmake -B build -DCMAKE_BUILD_TYPE=Debug -DQGC_BUILD_TESTING=ON
-cmake --build build
-
-# Run all tests via CTest
-cd build && ctest --output-on-failure --parallel $(nproc)
-
-# Run specific test
-./QGroundControl --unittest:ParameterManagerTest
+just configure && just build                        # Debug build in build/
+just test                                           # Unit|Integration, excluding Flaky|Network
+LABELS=Slow EXCLUDE=Flaky JOBS=4 just test          # Override labels, exclusions, parallelism
+ctest --test-dir build -R ParameterManagerTest      # By name regex (includes all of a suite's shards)
+ctest --test-dir build -L Unit --output-on-failure  # By label (-LE excludes)
+ctest --test-dir build --rerun-failed
 ```
 
-## Test Framework Overview
+`just test` uses the `default` test preset, which tests `build/` only; for a preset with its own build directory, run
+`ctest --preset <name>`. CI runs `Unit` and `Integration` as separate CTest runs; Linux CI uses one process per CPU for
+both. Settings and temporary directories are isolated per test and local network fixtures use ephemeral ports; preserve
+this when adding integration tests.
 
-Tests are Qt `QObject`-based classes that subclass one of the framework's base classes
-(below) and self-register via `UT_REGISTER_TEST`. There is no central list of tests to
-update — `main.cc`, `QGCApplication`, `QGCCommandLineParser`, and `UnitTestList` are all
-generic and enumerate tests at runtime via `UnitTest::registeredTests()`.
+The binary (`build/Debug/QGroundControl` on Linux) also runs tests directly:
 
-### Base Test Classes
+```bash
+./QGroundControl --list-tests --label=Unit,Utilities             # --label is optional
+./QGroundControl --unittest:MyTest                               # One suite; there is no single-function selector
+./QGroundControl --unittest --label=Unit                         # All suites, optionally by label
+./QGroundControl --unittest:MyTest --unittest-output:results.xml # JUnit XML in results-MyTest.xml
+./QGroundControl --unittest:MyTest --unittest-stress:50          # 50 iterations
+./QGroundControl --unittest:MyTest --unittest-shard:2/3          # Every 3rd test function, starting at the 2nd
+```
 
-Pick the narrowest base class that gives you the fixtures you need — each one builds on
-the last, so you get the parent's setup/teardown for free.
+The `check*` CMake targets (`cmake --build build --target check`) build the application first: `check`, `check-unit`,
+`check-integration` (one at a time), `check-fast` (excludes `Slow`), `check-ci` (excludes `Flaky|Network`),
+`check-flaky` (repeats until failure, excluding `Network`), and `check-missionmanager`, `check-vehicle`,
+`check-utilities`, `check-mavlink`, `check-comms`.
 
-| Class                         | Extends       | Use For                                              |
-| ----------------------------- | ------------- | ---------------------------------------------------- |
-| `UnitTest`                    | —             | Basic tests, no special setup                        |
-| `JsonTest`                    | `UnitTest`    | Tests parsing/validating JSON documents              |
-| `StateMachineTest`            | `UnitTest`    | Tests driving a `QStateMachine`-based controller     |
-| `CommsTest`                   | `UnitTest`    | Tests requiring LinkManager/MockLink                 |
-| `TerrainTest`                 | `UnitTest`    | Tests requiring TerrainQuery                         |
-| `VehicleTest`                 | `UnitTest`    | Tests requiring a connected Vehicle                  |
-| `VehicleTestManualConnect`    | `VehicleTest` | Vehicle tests that connect explicitly mid-test       |
-| `VehicleTestNoInitialConnect` | `VehicleTest` | Vehicle tests that skip the default auto-connect     |
-| `VehicleTestAPM`              | `VehicleTest` | Vehicle tests against an ArduPilot-flavored MockLink |
-| `ParameterTest`               | `VehicleTest` | Tests involving ParameterManager                     |
-| `MissionTest`                 | `VehicleTest` | Tests involving MissionController on a live Vehicle  |
-| `OfflineMissionTest`          | `UnitTest`    | Mission tests that don't need a connected Vehicle    |
+### CI Retries and the `Flaky` Label
+
+CI reruns the failed tests of a CTest run once (`tools/ci/compile/cmake_helper.py ctest`). A test that fails twice fails
+the job. One that passes the second time does not, but is reported as passed on retry in the job summary, a "Flaky test"
+warning, the pull request's Build Results comment, and a `<flakyFailure>` element in the `test-results-*` JUnit report.
+Nothing is rerun when a failure contains a sanitizer report or more than five tests failed. Local runs never retry.
+
+A test that passed on retry still has a bug, usually a timing assumption. Reproduce it under load
+(`ctest --test-dir build -R MyTest --repeat until-fail:20` while `ctest --test-dir build --parallel 16` runs in another
+terminal) and fix the cause. Add the `Flaky` label only to a test that fails often enough to fail twice in a row and
+cannot be fixed yet: it removes the test from every pull request and push run. Only manual dispatches of the Linux
+workflow (coverage job) still run `Flaky` and `Network` tests.
 
 ## Writing Tests
 
-### Test Quality
+A few strong tests beat many redundant ones.
 
-Cover as much behavior as possible with as little code as possible — a few strong tests beat many
-redundant ones. More tests ≠ better coverage.
+- One behavior per test, one reason to fail. Fold permutations into a data-driven test (`_data()` + `QFETCH`, as in
+  `Utilities/Compression/QGCCompressionTest.cc` `_testFormatDetection`).
+- Test observable behavior, not private state or call order; prioritize edge cases and failure paths; don't test Qt or
+  the standard library.
+- If you can't name the regression a test catches, don't add it. Before extending a suite, read it and consolidate into
+  the nearest existing test.
 
-- **One behavior per test, one reason to fail.** Each test asserts a single contract or edge case. If
-  two tests fail for the same cause, merge them.
-- **Consolidate permutations.** Fold near-identical cases that vary only in input into one
-  [data-driven test](#data-driven-tests-default-for-permutations), not copy-pasted methods.
-- **Test behavior, not implementation.** Assert observable outputs and effects, not private state or
-  call order — the latter break on every refactor without catching real regressions.
-- **Prioritize edge cases and failure paths** (boundaries, empty/null, error handling) over repeated
-  happy-path variations. Don't test Qt or the standard library.
-- **A test that can't fail is noise.** No tautologies, no asserting the mock. If you can't name the
-  regression it catches, don't add it — and before extending a suite, read it and consolidate into the
-  nearest existing test rather than appending a redundant one.
+### Base classes
 
-### Basic Test Class
+Pick the narrowest one that provides the fixtures you need.
+
+| Class                             | Use for                                            |
+| --------------------------------- | -------------------------------------------------- |
+| `UnitTest`                        | No special setup                                   |
+| `StateMachineTest`                | `QStateMachine`-based controllers                  |
+| `CommsTest`                       | LinkManager/MockLink, no vehicle connected for you |
+| `TerrainTest`                     | Terrain heights                                    |
+| `OfflineMissionTest`              | Mission logic without a vehicle                    |
+| `VehicleTest`                     | A connected MockLink vehicle (PX4)                 |
+| `VehicleTestAPM`                  | ... ArduPilot                                      |
+| `VehicleTestBetaflight`           | ... Betaflight                                     |
+| `VehicleTestNoInitialConnect`     | ... without waiting for the initial connect        |
+| `VehicleTestManualConnect`        | The test calls `_connectMockLink()` itself         |
+| `ParameterTest`                   | `VehicleTest` for ParameterManager                 |
+| `MissionTest`                     | `VehicleTest` for MissionController on a vehicle   |
 
 ```cpp
 #include "UnitTest.h"
 
-class MyTest : public UnitTest {
+class MyTest : public UnitTest
+{
     Q_OBJECT
 private slots:
-    void initTestCase();    // One-time setup (optional)
-    void cleanupTestCase(); // One-time teardown (optional)
-    void init();            // Per-test setup (optional)
-    void cleanup();         // Per-test teardown (optional)
-
-    void _myTestCase();     // Test method (prefix with _)
+    void _myBehavior();  // init()/cleanup()/initTestCase()/cleanupTestCase() are optional
 };
 
 UT_REGISTER_TEST(MyTest, TestLabel::Unit)
 ```
 
-Available `TestLabel::*` enum values: `Unit`, `Integration`, `Vehicle`, `MissionManager`,
-`Comms`, `Utilities`, `Slow`, `Network`, `Serial`, `Joystick`, `AnalyzeView`, `Terrain`.
-CTest `LABELS` set in `CMakeLists.txt` are a superset — some tests carry extra
-CTest-only names (e.g. `MAVLink`, `Camera`) that have no corresponding `TestLabel` enum
-value; the two lists are independent.
-
-### Data-driven tests (default for permutations)
-
-For tests that repeat the same assertions across a set of literal inputs, use Qt's
-table-driven pattern (`_data()` + `QTest::addColumn`/`QFETCH`) rather than copy-pasting
-near-identical method bodies. Each row gets its own failure tag, so a single bad
-permutation is identified without re-running the whole method. See
-`Utilities/Compression/QGCCompressionTest.cc` (`_testFormatDetection`,
-`_testDetectFormatFromMagicBytes`) for the canonical shape.
+Use `UT_REGISTER_TEST_LIGHTWEIGHT` for suites that need only `QCoreApplication` (no QML, vehicles, application settings
+or tile cache). CTest and `--unittest:<name>` runs then skip GUI, settings and map engine startup, if **every** named
+suite opts in and `--onscreen` isn't given.
 
 ### Register in CMakeLists.txt
 
+`add_qgc_test_suites()` adds each suite's `.cc` and `.h` to the `QGCUnitTests` object library, which the application
+links, and registers it with CTest.
+
 ```cmake
-# Basic unit test
-add_qgc_test(MyTest LABELS Unit)
+target_include_directories(QGCUnitTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
-# Integration test (auto-locks MockLink resource)
-add_qgc_test(MyIntegrationTest LABELS Integration Vehicle)
-
-# Test with custom timeout
-add_qgc_test(MySlowTest LABELS Slow TIMEOUT 300)
-
-# Test that must run alone (locks all resources)
-add_qgc_test(MyExclusiveTest LABELS Integration SERIAL)
-
-# Test with specific resource lock
-add_qgc_test(MyTest LABELS Unit RESOURCE_LOCK TempFiles)
+add_qgc_test_suites(MyTest Parsing/MyParserTest LABELS Unit)
+add_qgc_test_suites(MyUITest LABELS Integration Vehicle SHARDS 3)
 ```
 
-### CTest Labels & Timeouts
+| Option                           | Effect                                                                                           |
+| -------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `TIMEOUT <seconds>`              | Overrides the label timeout; long tests usually use `${QGC_TEST_TIMEOUT_EXTENDED}`               |
+| `SERIAL`                         | For timing-sensitive tests: runs alone in sanitizer and coverage builds, else 2 CTest processors |
+| `RESOURCE_LOCK <name>`           | Tests sharing hardware or a fixed resource (e.g. `Joystick`); excludes `SERIAL`                  |
+| `SHARDS <n>`                     | Splits the test functions across entries `MyTest.1` .. `MyTest.n` that can run in parallel       |
+| `ENV_MODIFICATION`, `SKIP_REGEX` | CTest `ENVIRONMENT_MODIFICATION`, `SKIP_REGULAR_EXPRESSION`                                      |
 
-Only three labels set the CTest timeout directly; everything else is a filterable
-category that combines with one of them (or falls back to the 90s default).
+- A shard gets every n-th function in declaration order (data rows stay together). A shard that selects none fails, so
+  lower `SHARDS` when a class loses functions.
+- Add other sources, such as shared fixtures, with `target_sources(QGCUnitTests PRIVATE ...)`. `add_qgc_test()`
+  registers a second suite defined in another suite's files.
+- Test include directories and support libraries go on `QGCUnitTests`, never the application target: its objects would
+  recompile whenever a test directory is added, and configure fails on an include directory under `test/`.
+- Each test has its own `TMPDIR` (`TMP`/`TEMP` on Windows) under `build/test-tmp/`, so temporary files need no lock.
 
-**Timeout tiers** (`cmake/QGCTest.cmake`, non-sanitizer build):
+### Labels and timeouts
 
-| Label                 | Timeout | Applies When                                              |
-| --------------------- | ------- | --------------------------------------------------------- |
-| `Unit`                | 60s     | `LABELS` includes `Unit` and not `Slow`                   |
-| `Integration`         | 120s    | `LABELS` includes `Integration` and not `Slow`            |
-| `Slow`                | 180s    | `LABELS` includes `Slow` (overrides `Unit`/`Integration`) |
-| *(none of the above)* | 90s     | Default fallback (`QGC_TEST_TIMEOUT_DEFAULT`)             |
+Give a suite the same labels in `UT_REGISTER_TEST` and CMake wherever the `TestLabel` enum
+([UnitTest.h](UnitTestFramework/UnitTest.h)) has them; CTest also has area names the enum lacks (`MAVLink`, `Camera`,
+`GPS`, ...).
 
-Sanitizer builds (`QGC_ENABLE_ASAN`/`UBSAN`/`TSAN`/`MSAN`) scale these up (180/360/540/270s)
-to absorb instrumentation overhead. `TIMEOUT <seconds>` on `add_qgc_test()` always wins.
+The CTest timeout is 180s for `Slow`, else 120s for `Integration`, else 60s for `Unit`, else 90s. Sanitizer and coverage
+builds raise these to 540, 360, 180 and 270s.
 
-**Category labels** (filtering only, no timeout of their own):
+Labels with effects beyond filtering by area:
 
-| Label            | Meaning                                                                                   |
-| ---------------- | ----------------------------------------------------------------------------------------- |
-| `Vehicle`        | Requires a MockLink-connected Vehicle                                                     |
-| `MissionManager` | Mission planning tests                                                                    |
-| `Comms`          | Communication/link tests                                                                  |
-| `Utilities`      | Utility class tests                                                                       |
-| `Network`        | Requires network access — excluded from CI (`check-ci`, `just test`)                      |
-| `Flaky`          | Reserved for intermittently-failing tests, excluded from CI; no test currently carries it |
-| `Serial`         | Must run alone (no parallel) — set automatically by `SERIAL`                              |
-| `Joystick`       | Joystick/controller tests                                                                 |
-| `AnalyzeView`    | Log analysis and geo-tagging tests                                                        |
-| `Terrain`        | Terrain query and tile tests                                                              |
+| Label         | Meaning                                                                                  |
+| ------------- | ---------------------------------------------------------------------------------------- |
+| `Network`     | Needs network; excluded from PR runs, run by manual Linux coverage runs                  |
+| `Flaky`       | [Fails despite CI's retry](#ci-retries-and-the-flaky-label); excluded like `Network`     |
+| `NoSanitizer` | Incompatible with ASan/UBSan; excluded by sanitizer CI and the `Linux-sanitizers` preset |
+| `StockUI`     | Asserts stock UI that custom builds replace; excluded from Custom Build tests            |
+| `GPU`         | Uses the host's GPU when it has one; skips without one                                   |
+| `GPS`         | Put on every test under `test/GPS`                                                       |
+| `Fuzz`        | Fuzz harness smoke runs on fixed inputs, without libFuzzer                               |
 
-### Wait/Timeout Helpers
+### Waiting
 
-#### Prefer `TestTimeout::*` over literal millisecond values
-
-All `.wait()`, `QTRY_*_WITH_TIMEOUT`, and `QVERIFY_*_WAIT` calls should use the
-CI-adaptive helpers rather than hard-coded numbers. The helpers auto-scale (roughly 2×)
-on CI so the same test works on a loaded build agent without slowing local runs:
-
-```cpp
-#include "UnitTest.h"  // provides TestTimeout namespace
-
-TestTimeout::shortMs()   // 1s local / 2s CI   — quick signals, in-memory ops
-TestTimeout::mediumMs()  // 5s local / 10s CI  — normal async work, file I/O
-TestTimeout::longMs()    // 30s local / 60s CI — vehicle connect, FTP, metadata
-```
-
-Chrono-typed variants are also available: `TestTimeout::shortDuration()`,
-`mediumDuration()`, `longDuration()`.
-
-#### Wait macros
-
-Prefer the QGC wrapper macros over raw `QSignalSpy::wait()`/`QTest::qWaitFor()` — they
-emit readable failure messages that include the signal/condition name and the elapsed
-time:
+Use `TestTimeout::shortMs()` (1s, 2s on CI), `mediumMs()` (5s, 10s) or `longMs()` (30s, 60s), or the `*Duration()`
+chrono forms, instead of literal milliseconds. If a literal is necessary, comment why.
 
 ```cpp
-QVERIFY_SIGNAL_WAIT(spy, TestTimeout::shortMs());          // spy.count() >= 1
+QVERIFY_SIGNAL_WAIT(spy, TestTimeout::shortMs());          // A new emission
 QVERIFY_SIGNAL_COUNT_WAIT(spy, 3, TestTimeout::shortMs()); // spy.count() >= 3
-QVERIFY_NO_SIGNAL_WAIT(spy, 250);                          // see gotcha below
-QVERIFY_TRUE_WAIT(condition, TestTimeout::shortMs());      // QTRY_VERIFY wrapper
+QVERIFY_NO_SIGNAL_WAIT(spy, 250);
+QVERIFY_TRUE_WAIT(condition, TestTimeout::shortMs());
 QCOMPARE_TRUE_WAIT(actual, expected, TestTimeout::shortMs());
+QVERIFY(UnitTest::waitForCondition([&]() { return thing.ready(); }, TestTimeout::shortMs(), QStringLiteral("thing.ready()")));
 ```
 
-**Gotcha — `QVERIFY_NO_SIGNAL_WAIT` always burns the full timeout.** It has to, because
-proving absence requires waiting the entire window. Keep its timeout as tight as
-possible (a few hundred ms), and put it *after* any `QVERIFY_TRUE_WAIT` that already
-proves state has settled.
+`QVERIFY` and `QCOMPARE` return only from the function they are in. After a helper that verifies, use
+`QVERIFY_NO_FAILURE(_helper());` (or `QVERIFY_NO_FAILURE();` after the fact) rather than a hand-written
+`if (QTest::currentTestFailed()) { return; }`.
 
-#### Condition polling
+- Never sleep with `QTest::qWait(N)` (the `check-no-fixed-qwait` hook rejects non-zero literals in `test/`) or poll in a
+  `qWait` loop.
+- `QVERIFY_SIGNAL_WAIT` calls `QSignalSpy::wait()`, so a signal already in the spy doesn't count. Use
+  `QVERIFY_SIGNAL_COUNT_WAIT` when it may already have fired, e.g. emitted from another thread.
+- `QVERIFY_NO_SIGNAL_WAIT` always burns the full timeout: keep it to a few hundred ms and after a wait that proves state
+  has settled. Better, use a positive barrier: send a trailing valid input and expect exactly one signal, or wait for the
+  terminal signal and check the spy is empty. If the reply is handled synchronously, check right after the call. In UI
+  tests, use `findVisibleItem(root, name, 0)` for negative checks after a positive barrier and inside `QTRY_*`.
+- Once the test function has failed, `QSignalSpy::wait()` and the two signal wait macros return immediately. Teardown
+  helpers must poll with `QTest::qWaitFor(condition, timeout)` and settle before asserting.
+- MockLink sends MAVLink v1 until QGC's first v2 message, and QGC drops v1 messages other than HEARTBEAT and
+  RADIO_STATUS. Its first 1 Hz telemetry batch (SYS_STATUS, battery, HOME_POSITION, ...) follows that upgrade, so a test
+  needing two batches waits about a second.
+
+### Log messages
+
+Every test runs with strict log checking: an unexpected log message fails it. `QTest::ignoreMessage` is banned
+(`check-no-qtest-ignore-message`).
 
 ```cpp
-QVERIFY(UnitTest::waitForCondition([&]() { return thing.ready(); },
-                                   TestTimeout::shortMs(),
-                                   QStringLiteral("thing.ready()")));
+expectLogMessage("MAVLink.LibEvents.HealthAndArmingCheckReport", QtWarningMsg,
+                 QRegularExpression(QStringLiteral("Flight mode group not set")));
+somethingThatLogs();
+verifyExpectedLogMessage();  // Required; cleanup() fails the test without it
 ```
 
-#### Avoid
+Prefer this pair, which also asserts that the message was emitted. `ignoreLogMessage()` (same arguments) is a last resort
+for environment-dependent noise that can't be tied to a call site.
 
-- `QTest::qWait(N)` — unconditional sleep, doesn't early-exit. The `check-no-fixed-qwait`
-  pre-commit hook rejects any non-zero literal passed to `qWait()` in `test/`.
-- Polling `while (!done) { QTest::qWait(20); }` — use `QTRY_VERIFY_WITH_TIMEOUT` or
-  `waitForCondition` instead.
-- Literal milliseconds in timeouts. If you *must* use a literal (e.g. tight
-  `QVERIFY_NO_SIGNAL_WAIT`), add a comment explaining why `TestTimeout::*` isn't
-  appropriate.
+### MultiSignalSpy
 
-## Running Tests
+[`MultiSignalSpy`](UnitTestFramework/MultiSignalSpy.h) watches all of an object's signals: `spy.init(obj)`, then
+`emittedOnce()`, `onlyEmittedOnce()` (no other signal fired), `notEmitted()`, `count("sig")`,
+`argument<int>("sig")`, `clearAllSignals()` or `waitForSignal()`, which unlike `QSignalSpy::wait()` also accepts an
+earlier emission.
 
-### Via CTest
+## Other Test Suites
+
+### QML tests
+
+The CTest entry `QmlQuickTests` runs the `tst_*.qml` files in the separate `QGCQmlQuickTests` executable; put real QML tests there.
+`QmlTestFileValidator` only checks test discovery and setup inside the `UnitTest` harness.
+
+### Portable utility tests
+
+Windows x64 and the macOS Release CI leg also build standalone Qt Test executables (`Portable.*` CTest entries) from the
+same test bodies and utility libraries, without QGCApplication, vehicles or QML. Write such a suite with `PortableTest`
+and `QGC_REGISTER_PORTABLE_TEST`, add it in [`Portable/CMakeLists.txt`](Portable/CMakeLists.txt), and keep
+application-dependent fixtures out. Warnings fail standalone tests.
 
 ```bash
-ctest --parallel $(nproc)          # All tests in parallel
-ctest -L Unit                      # Unit tests only
-ctest --output-on-failure -L Unit  # Unit tests, print output on failure
-ctest -L Integration               # Integration tests
-ctest -LE "Flaky|Network"          # Exclude flaky and network tests
-ctest -R "Camera|Mission"          # Tests matching pattern (name regex)
-ctest -R MyTest                    # Run a single test by name
-ctest --rerun-failed               # Re-run only failed tests
+cmake -S . -B build -DQGC_BUILD_PORTABLE_TESTS=ON
+cmake --build build --target portable-tests --parallel 8
+ctest --test-dir build --build-config Debug --output-on-failure -L Portable
 ```
 
-### Via `just`
+### GPS golden transcripts
+
+`GPSGoldenTranscriptTest` pins the native GPS receiver protocols on a virtual clock: the bytes sent to the receiver, baud
+changes and decoded events for each scenario, and the events decoded from `test/GPS/Core/Protocols/corpus/` and
+`fixtures/`. Expected transcripts are in `golden/`; see
+[`GoldenTranscript.h`](GPS/Core/Protocols/Support/GoldenTranscript.h) for the driver seam and
+[`GoldenFormat.cc`](GPS/Core/Protocols/Support/GoldenFormat.cc) for the format.
+
+Rewrite the goldens only for a deliberate, justified behaviour change, then review the diff. Update mode also removes
+files no scenario produces:
 
 ```bash
-just test                                    # Labels "Unit|Integration", excludes "Flaky|Network"
-LABELS=Unit just test                        # Override labels
-EXCLUDE=Network just test                    # Override exclusions
-LABELS=Slow EXCLUDE=Flaky just test          # Both at once
+QGC_GPS_GOLDEN_UPDATE=1 ctest --test-dir build -R GPSGoldenTranscriptTest
 ```
 
-`just test` wraps `ctest --output-on-failure -L "<LABELS>" -LE "<EXCLUDE>"` and matches
-the label filters CI uses by default.
+### Standalone GPS build and hardware runner
 
-### Via the QGroundControl Binary (unittest build)
+`test/GPS/Standalone` builds `QGCGPSCore` and `QGCNTRIPHttp` without the application, with the receiver qualification
+runner and the NTRIP decoder smoke test. With Clang, `-DQGC_GPS_LIBFUZZER=ON` adds libFuzzer harnesses under ASan and
+UBSan:
 
 ```bash
-./QGroundControl --list-tests                          # List all registered tests
-./QGroundControl --list-tests --label=Unit,Utilities   # List tests matching labels
-./QGroundControl --unittest:MyTest                     # Run one test suite
-./QGroundControl --unittest                            # Run all tests
-./QGroundControl --unittest --label=Unit               # Run by label filter (comma-sep)
-./QGroundControl --unittest:MyTest --unittest-output:results.xml  # JUnit XML
-./QGroundControl --unittest:MyTest --unittest-stress:50           # Stress: 50 iterations
+cmake -S test/GPS/Standalone -B build-gps -DCMAKE_CXX_COMPILER=clang++ -DQGC_GPS_LIBFUZZER=ON
+cmake --build build-gps && ctest --test-dir build-gps
+build/Debug/QGCGPSHardwareRunner --action inspect --model f9p --fault survey-running  # u-blox base, scripted receiver
 ```
 
-### Convenience Targets
+The runner uses a scripted receiver unless given a serial or TCP transport, which opens real hardware. `inspect` only
+sends queries: it never starts streaming or changes settings. Configuring physical hardware requires
+`--allow-reconfigure`, and discarding an existing survey also `--allow-survey-restart`.
+
+### Manual test plans
+
+`plans/` holds `.plan` files for checking 2D/3D mission display by hand (not for flying), one per MockLink home location
+and PX4/ArduPilot vehicle type. Start a MockLink with the matching home, load the plan in Plan View and upload it.
+`PlanMasterControllerTest::_testManualTestPlansLoad` keeps them loadable. Regenerate them with
+`test/plans/generate_test_plans.py` after changing the generator.
+
+## Sanitizers and Coverage
 
 ```bash
-ninja check              # All tests
-ninja check-unit         # Unit tests only
-ninja check-integration  # Integration tests
-ninja check-fast         # Exclude slow tests
-ninja check-ci           # CI-safe (excludes Flaky, Network)
-ninja check-flaky        # Repeat until-fail to surface flaky failures (excludes Network)
+cmake --workflow --preset Linux-sanitizers   # ASan + UBSan + LSan in build/Linux-sanitizers, as CI; needs QT_ROOT_DIR
+ctest --preset Linux-sanitizers -R MyTest    # One test after a rebuild
+just coverage                                # build/Linux-coverage, Unit then Integration, HTML + XML report
 ```
 
-### Category-Specific Targets
+`Linux-sanitizers` excludes `NoSanitizer` and turns on leak detection (`QGC_TEST_DETECT_LEAKS`, otherwise `OFF` because
+LSan needs `ptrace` permission, which containers and Yama often deny). Coverage runs both phases at one process per CPU,
+with the raised timeouts; flags are in [tools/README.md](../tools/README.md#coverage_reportpy).
+
+CTest sets the enabled sanitizers' `*SAN_OPTIONS` (`halt_on_error=1` plus the generated suppression files) on every test,
+replacing any in your shell; run the test binary directly to try other options.
+
+ThreadSanitizer can't be combined with ASan, and CI runs it only from a manual Analysis workflow dispatch:
 
 ```bash
-ninja check-missionmanager   # MissionManager tests
-ninja check-vehicle          # Vehicle tests
-ninja check-utilities        # Utilities tests
-ninja check-mavlink          # MAVLink tests
-ninja check-comms            # Comms tests
+cmake --preset Linux-debug -B build-tsan -DQGC_ENABLE_TSAN=ON
+cmake --build build-tsan && ctest --test-dir build-tsan -L "Unit|Integration" -LE "Flaky|Network|NoSanitizer"
 ```
 
-### QML Test Split
-
-There are two separate QML-related test entry points with different purposes:
-
-- `QmlQuickTests` (recommended for real QML testing): Runs `tst_*.qml` via a dedicated
-  Qt Quick Test executable (`QGCQmlQuickTests`) out-of-process.
-- `QmlTestFileValidator` (sanity/structure check): Runs inside the regular `UnitTest`
-  harness and validates test discovery/setup, but is not the primary Qt Quick execution
-  path.
-
-```bash
-# Real QML quick tests
-ctest -R QmlQuickTests --output-on-failure
-
-# In-process sanity check runner
-ctest -R QmlTestFileValidator --output-on-failure
-```
-
-### JUnit XML Output
-
-```bash
-# Single test with XML output
-./QGroundControl --unittest:MyTest --unittest-output:results.xml
-
-# All tests via CTest with JUnit output
-ctest --output-junit results.xml
-```
-
-## MultiSignalSpy
-
-```cpp
-MultiSignalSpy spy;
-spy.init(myObject);
-
-// String-based API (recommended)
-QVERIFY(spy.emittedOnce("valueChanged"));           // Emitted exactly once
-QVERIFY(spy.onlyEmittedOnce("valueChanged"));       // Only this signal fired
-QVERIFY(spy.waitForSignal("valueChanged", TestTimeout::mediumMs())); // Wait with timeout
-QVERIFY(spy.notEmitted("errorOccurred"));           // Signal not emitted
-spy.clearAllSignals();
-
-// Fluent expectation API
-QVERIFY(spy.expect("signal").once());
-QVERIFY(spy.expect("signal").atLeastOnce());
-QVERIFY(spy.expect("signal").never());
-QVERIFY(spy.expect("signal").times(3));
-
-// Argument extraction
-int value = spy.argument<int>("valueChanged");
-
-// Multiple-signal API (each signal emitted exactly once)
-QVERIFY(spy.emittedOnce("signal1", "signal2"));
-```
-
-## Code Coverage
-
-```bash
-just coverage   # Build with coverage, run tests, generate HTML + XML report
-```
-
-See [tools/README.md](../tools/README.md#coveragepy) for the `coverage.py` wrapper flags and the
-underlying CMake `coverage*` targets (report lands in `build-coverage/`).
-
-## Sanitizers
-
-```bash
-# AddressSanitizer (memory errors)
-cmake -B build -DCMAKE_BUILD_TYPE=Debug -DQGC_BUILD_TESTING=ON -DQGC_ENABLE_ASAN=ON
-
-# UndefinedBehaviorSanitizer
-cmake -B build -DCMAKE_BUILD_TYPE=Debug -DQGC_BUILD_TESTING=ON -DQGC_ENABLE_UBSAN=ON
-
-# Combined ASan + UBSan (recommended default sanitizer lane)
-cmake -B build -DCMAKE_BUILD_TYPE=Debug -DQGC_BUILD_TESTING=ON -DQGC_ENABLE_ASAN=ON -DQGC_ENABLE_UBSAN=ON
-
-# ThreadSanitizer (data races, run separately)
-cmake -B build -DCMAKE_BUILD_TYPE=Debug -DQGC_BUILD_TESTING=ON -DQGC_ENABLE_TSAN=ON
-```
+Expect many reports, hundreds for a GStreamer class: Qt, GLib and GStreamer aren't built with TSan, so it misses their
+futex-based locks (`QMutex`, `GMutex`) and cross-thread handoffs. That makes no single report false; before suppressing
+one, check that what orders its two accesses is something TSan can't see.
 
 ## Debugging Test Failures
 
-### Enable Verbose Output
+`QGC_TEST_VERBOSE=1 build/Debug/QGroundControl --unittest:MyTest` enables verbose output. Look for blocking operations
+before raising a `TIMEOUT`, for a shared resource when a test fails only in parallel, and for singletons that `cleanup()`
+doesn't reset.
 
-```bash
-QGC_TEST_VERBOSE=1 ./QGroundControl --unittest:MyTest
-```
-
-### Run Single Test Method
-
-```bash
-./QGroundControl --unittest:MyTest -- -v2 _specificMethod
-```
-
-### Common Issues
-
-1. **Test timeout**: Check for blocking operations, increase timeout with `TIMEOUT`
-2. **Resource conflicts**: Use `RESOURCE_LOCK` or `SERIAL` for exclusive access
-3. **Flaky signals**: Use `MultiSignalSpy::waitForSignal()` instead of `QSignalSpy::wait()`
-4. **Stale singletons**: Ensure proper cleanup in `cleanup()` method
-5. **Unexpected log messages (strict mode)**: Every test runs with strict log checking, so
-   any log message that is not explicitly expected or suppressed causes `QFAIL`. If the
-   code under test emits a warning you didn't anticipate, use the QGC base-class helpers
-   instead of `QTest::ignoreMessage` (which is banned by the `check-no-qtest-ignore-message`
-   pre-commit hook):
-
-   ```cpp
-    // Preferred: one-shot expectation — asserts the message was actually emitted
-   expectLogMessage("MAVLink.LibEvents.HealthAndArmingCheckReport",
-                    QtWarningMsg,
-                    QRegularExpression(QStringLiteral("Flight mode group not set")));
-   somethingThatLogs();
-    verifyExpectedLogMessage();
-
-    // Last resort only: persistent suppression — does NOT assert the message fires
-    ignoreLogMessage("qt.bluetooth",
-                     QtWarningMsg,
-                     QRegularExpression(QStringLiteral("Cannot find a compatible running Bluez")));
-   ```
-
-    `expectLogMessage(...)` must be followed by `verifyExpectedLogMessage()`.
-    If verification is omitted, `cleanup()` fails the test.
-
-    **Always prefer `expectLogMessage` + `verifyExpectedLogMessage`.** That
-    pairing both silences the strict-mode check *and* asserts the message was
-    actually emitted, so a regression that removes the log will break the test.
-
-    Use `ignoreLogMessage(...)` only as a last resort for non-deterministic or
-    environment-dependent noise that cannot be tied to a precise call site.
-
-6. **Expensive SKIP paths**: If a test conditionally `QSKIP`s based on a backend probe
-   (e.g. "SDL didn't expose a second virtual joystick"), cache the probe result in a
-   test-class member so subsequent skipping tests don't each burn a full timeout.
-   See `JoystickManagerTest::_multiJoysticksSupported()` for the pattern.
+- `QSKIP` in `init()` also skips `cleanup()`, which `UnitTest` requires once its `init()` has run: skip before calling
+  `UnitTest::init()`, or inside the test function.
+- Cache an expensive backend probe behind a `QSKIP` in a member, so each skipping test doesn't pay its timeout
+  (`JoystickManagerTest::_multiJoysticksSupported()`).

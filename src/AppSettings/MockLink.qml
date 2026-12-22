@@ -43,6 +43,10 @@ Rectangle {
                 text:           qsTr("Enable proximity sensors")
             }
             QGCCheckBox {
+                id:             enableADSB
+                text:           qsTr("Enable ADS-B vehicles")
+            }
+            QGCCheckBox {
                 id:             apmStartFreshParams
                 text:           qsTr("Start with fresh firmware parameters (setup required)")
                 visible:        vehicleTypeCombo.apmSelected
@@ -59,14 +63,44 @@ Rectangle {
                 Layout.fillWidth:   true
                 model:              _vehicleNames
 
-                readonly property var _vehicleKeys: QGroundControl.hasAPMSupport ?
-                                                        [ "px4", "apmCopter", "apmPlane", "apmSub", "apmRover", "generic" ] :
-                                                        [ "px4", "generic" ]
-                readonly property var _vehicleNames: QGroundControl.hasAPMSupport ?
-                                                        [ qsTr("PX4 Vehicle"), qsTr("APM ArduCopter Vehicle"), qsTr("APM ArduPlane Vehicle"), qsTr("APM ArduSub Vehicle"), qsTr("APM ArduRover Vehicle"), qsTr("Generic Vehicle") ] :
-                                                        [ qsTr("PX4 Vehicle"), qsTr("Generic Vehicle") ]
-                readonly property string selectedKey: currentIndex >= 0 ? _vehicleKeys[currentIndex] : "px4"
-                readonly property bool apmSelected: selectedKey.startsWith("apm")
+                readonly property var _vehicleEntries: {
+                    let entries = []
+                    if (QGroundControl.px4ProFirmwareSupported) {
+                        entries.push({ name: qsTr("PX4 Vehicle"), linkName: "PX4 MultiRotor MockLink", firmware: MAVLinkEnums.MAV_AUTOPILOT_PX4, vehicle: MAVLinkEnums.MAV_TYPE_QUADROTOR })
+                    }
+                    if (QGroundControl.apmFirmwareSupported) {
+                        entries.push({ name: qsTr("APM ArduCopter Vehicle"), linkName: "ArduCopter MockLink", firmware: MAVLinkEnums.MAV_AUTOPILOT_ARDUPILOTMEGA, vehicle: MAVLinkEnums.MAV_TYPE_QUADROTOR })
+                        entries.push({ name: qsTr("APM ArduPlane Vehicle"), linkName: "ArduPlane MockLink", firmware: MAVLinkEnums.MAV_AUTOPILOT_ARDUPILOTMEGA, vehicle: MAVLinkEnums.MAV_TYPE_FIXED_WING })
+                        entries.push({ name: qsTr("APM ArduSub Vehicle"), linkName: "ArduSub MockLink", firmware: MAVLinkEnums.MAV_AUTOPILOT_ARDUPILOTMEGA, vehicle: MAVLinkEnums.MAV_TYPE_SUBMARINE })
+                        entries.push({ name: qsTr("APM ArduRover Vehicle"), linkName: "ArduRover MockLink", firmware: MAVLinkEnums.MAV_AUTOPILOT_ARDUPILOTMEGA, vehicle: MAVLinkEnums.MAV_TYPE_GROUND_ROVER })
+                    }
+                    if (QGroundControl.betaflightFirmwareSupported) {
+                        entries.push({ name: qsTr("Betaflight Vehicle"), linkName: "Betaflight MockLink", firmware: MAVLinkEnums.MAV_AUTOPILOT_BETAFLIGHT, vehicle: MAVLinkEnums.MAV_TYPE_QUADROTOR })
+                    }
+                    entries.push({ name: qsTr("Generic Vehicle"), linkName: "Generic MockLink", firmware: MAVLinkEnums.MAV_AUTOPILOT_GENERIC, vehicle: MAVLinkEnums.MAV_TYPE_QUADROTOR })
+                    return entries
+                }
+                readonly property var _vehicleNames: _vehicleEntries.map(entry => entry.name)
+                // Entries are ordered supported firmwares first, Generic last resort
+                readonly property var selectedEntry: _vehicleEntries[Math.max(currentIndex, 0)]
+                readonly property bool apmSelected: selectedEntry.firmware === MAVLinkEnums.MAV_AUTOPILOT_ARDUPILOTMEGA
+            }
+            LabelledComboBox {
+                id:                 apmFirmwareVersionCombo
+                label:              qsTr("Firmware Version")
+                Layout.fillWidth:   true
+                visible:            vehicleTypeCombo.apmSelected
+                model:              vehicleTypeCombo.apmSelected ? QGroundControl.mockLinkApmFirmwareVersions(vehicleTypeCombo.selectedEntry.vehicle) : []
+            }
+            LabelledComboBox {
+                id:                 homeLocationCombo
+                label:              qsTr("Home Location")
+                Layout.fillWidth:   true
+                model: [
+                    qsTr("PX4 SITL Default"),
+                    qsTr("ArduPilot SITL Default"),
+                    qsTr("Terrain Test")
+                ]
             }
             LabelledComboBox {
                 id:                 videoStreamTypeCombo
@@ -86,26 +120,21 @@ Rectangle {
                 text:               qsTr("Start MockLink")
                 Layout.fillWidth:   true
                 onClicked: {
-                    switch (vehicleTypeCombo.selectedKey) {
-                    case "px4":
-                        QGroundControl.startPX4MockLink(sendStatusText.checked, enableCamera.checked, enableGimbal.checked, enableProximity.checked, videoStreamTypeCombo.currentIndex)
-                        break
-                    case "apmCopter":
-                        QGroundControl.startAPMArduCopterMockLink(sendStatusText.checked, enableCamera.checked, enableGimbal.checked, enableProximity.checked, apmStartFreshParams.checked, videoStreamTypeCombo.currentIndex)
-                        break
-                    case "apmPlane":
-                        QGroundControl.startAPMArduPlaneMockLink(sendStatusText.checked, enableCamera.checked, enableGimbal.checked, enableProximity.checked, apmStartFreshParams.checked, videoStreamTypeCombo.currentIndex)
-                        break
-                    case "apmSub":
-                        QGroundControl.startAPMArduSubMockLink(sendStatusText.checked, enableCamera.checked, enableGimbal.checked, enableProximity.checked, apmStartFreshParams.checked, videoStreamTypeCombo.currentIndex)
-                        break
-                    case "apmRover":
-                        QGroundControl.startAPMArduRoverMockLink(sendStatusText.checked, enableCamera.checked, enableGimbal.checked, enableProximity.checked, apmStartFreshParams.checked, videoStreamTypeCombo.currentIndex)
-                        break
-                    default:
-                        QGroundControl.startGenericMockLink(sendStatusText.checked, enableCamera.checked, enableGimbal.checked, enableProximity.checked, videoStreamTypeCombo.currentIndex)
-                        break
-                    }
+                    const entry = vehicleTypeCombo.selectedEntry
+                    QGroundControl.startMockLink({
+                        name:                   entry.linkName,
+                        firmware:               entry.firmware,
+                        vehicle:                entry.vehicle,
+                        firmwareVersion:        vehicleTypeCombo.apmSelected ? apmFirmwareVersionCombo.currentText : "",
+                        sendStatus:             sendStatusText.checked,
+                        enableCamera:           enableCamera.checked,
+                        enableGimbal:           enableGimbal.checked,
+                        enableProximity:        enableProximity.checked,
+                        enableADSB:             enableADSB.checked,
+                        apmStartFreshParams:    apmStartFreshParams.checked,
+                        videoStreamType:        videoStreamTypeCombo.currentIndex,
+                        homeLocation:           homeLocationCombo.currentIndex
+                    })
                 }
             }
             QGCButton {

@@ -22,17 +22,10 @@ set(QGC_PACKAGE_NAME "org.mavlink.rgc" CACHE STRING "Package identifier" FORCE)
 #set(QGC_VIEWER3D OFF CACHE BOOL "Enable 3D Viewer (requires Qt Quick 3D)" FORCE)
 
 # ============================================================================
-# Video Streaming Options
-# ============================================================================
-
-set(QGC_ENABLE_QT_VIDEOSTREAMING ON CACHE BOOL "Enable QtMultimedia video backend" FORCE)
-
-# ============================================================================
 # Autopilot Plugin Configuration
 # ============================================================================
 
 # PX4 Plugin
-set(QGC_DISABLE_PX4_PLUGIN ON CACHE BOOL "Disable PX4 plugin" FORCE)
 set(QGC_DISABLE_PX4_PLUGIN_FACTORY ON CACHE BOOL "Disable PX4 Plugin Factory" FORCE)
 
 # ============================================================================

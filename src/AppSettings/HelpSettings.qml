@@ -26,14 +26,14 @@ Rectangle {
 
             QGCLabel { text: qsTr("Página Web") }
             QGCLabel {
-                linkColor:          qgcPal.text
+                linkColor:          qgcPal.textPrimary
                 text:               "<a href=\"https://www.robiotec.ec\">https://www.robiotec.ec</a>"
                 onLinkActivated:    (link) => Qt.openUrlExternally(link)
             }
 
             QGCLabel { text: qsTr("Instagram") }
             QGCLabel {
-                linkColor:          qgcPal.text
+                linkColor:          qgcPal.textPrimary
                 text:               "<a href=\"http://www.instagram.com/robiotec.ec\">http://www.instagram.com/robiotec.ec</a>"
                 onLinkActivated:    (link) => Qt.openUrlExternally(link)
             }

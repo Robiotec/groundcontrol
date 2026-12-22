@@ -1,5 +1,6 @@
 #include "APMVehicleConfigUITest.h"
 
+#include <QtCore/QPointer>
 #include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickWindow>
 #include <QtTest/QTest>
@@ -7,36 +8,38 @@
 #include "MockLink.h"
 #include "Vehicle.h"
 
-#include <QtCore/QPointer>
-
 UT_REGISTER_TEST(APMVehicleConfigUITest, TestLabel::Integration)
+
+void APMVehicleConfigUITest::init()
+{
+    if (!apmFirmwareSupported()) {
+        QSKIP("ArduPilot support not registered in this build");
+    }
+    VehicleConfigUITestBase::init();
+}
 
 // ---------------------------------------------------------------------------
 // Shared implementation
 // ---------------------------------------------------------------------------
 
-void APMVehicleConfigUITest::_runNavigateVehicleConfig(
-    const std::function<MockLink *()> &factory, const QString &vehicleName)
+void APMVehicleConfigUITest::_runNavigateVehicleConfig(const std::function<MockLink*()>& factory, const QString& vehicleName)
 {
-    runWithMockLink(factory, [&](QPointer<MockLink> /*mockLink*/, Vehicle *vehicle) {
-    // -------------------------------------------------------------------------
-    // Navigate to the Configure view
-    // -------------------------------------------------------------------------
-    navigateToConfigureView();
-    if (QTest::currentTestFailed()) return;
+    runWithMockLink(factory, [&](QPointer<MockLink> /*mockLink*/, Vehicle* vehicle) {
+        // -------------------------------------------------------------------------
+        // Navigate to the Configure view
+        // -------------------------------------------------------------------------
+        QVERIFY_NO_FAILURE(navigateToConfigureView());
 
-    // -------------------------------------------------------------------------
-    // Click Summary
-    // -------------------------------------------------------------------------
-    QVERIFY2(clickButton(QStringLiteral("vehicleConfig_summary")),
-             qPrintable(QStringLiteral("%1: Failed to click Summary button").arg(vehicleName)));
-    QTest::qWait(_viewDelay);
+        // -------------------------------------------------------------------------
+        // Click Summary
+        // -------------------------------------------------------------------------
+        QVERIFY2(clickButton(QStringLiteral("vehicleConfig_summary")), qPrintable(QStringLiteral("%1: Failed to click Summary button").arg(vehicleName)));
+        QTest::qWait(_viewDelay);
 
-    // -------------------------------------------------------------------------
-    // Click through each vehicle component
-    // -------------------------------------------------------------------------
-    clickThroughAllComponents(vehicle, vehicleName);
-
+        // -------------------------------------------------------------------------
+        // Click through each vehicle component, in English and Chinese
+        // -------------------------------------------------------------------------
+        clickThroughAllComponentsAllLocales(vehicle, vehicleName);
     });
 }
 
@@ -46,16 +49,12 @@ void APMVehicleConfigUITest::_runNavigateVehicleConfig(
 
 void APMVehicleConfigUITest::_testArduCopter()
 {
-    _runNavigateVehicleConfig(
-        [] { return MockLink::startAPMArduCopterMockLink(); },
-        QStringLiteral("ArduCopter"));
+    _runNavigateVehicleConfig([] { return MockLink::startAPMArduCopterMockLink(); }, QStringLiteral("ArduCopter"));
 }
 
 void APMVehicleConfigUITest::_testArduPlane()
 {
-    _runNavigateVehicleConfig(
-        [] { return MockLink::startAPMArduPlaneMockLink(); },
-        QStringLiteral("ArduPlane"));
+    _runNavigateVehicleConfig([] { return MockLink::startAPMArduPlaneMockLink(); }, QStringLiteral("ArduPlane"));
 }
 
 void APMVehicleConfigUITest::_testArduSub()
@@ -67,7 +66,22 @@ void APMVehicleConfigUITest::_testArduSub()
 
 void APMVehicleConfigUITest::_testArduRover()
 {
-    _runNavigateVehicleConfig(
-        [] { return MockLink::startAPMArduRoverMockLink(); },
-        QStringLiteral("ArduRover"));
+    _runNavigateVehicleConfig([] { return MockLink::startAPMArduRoverMockLink(); }, QStringLiteral("ArduRover"));
+}
+
+void APMVehicleConfigUITest::_testArduSubMotorSlidersEnabledWhenArmed()
+{
+    runWithMockLink([] { return MockLink::startAPMArduSubMockLink(); },
+                    [&](QPointer<MockLink> /*mockLink*/, Vehicle* vehicle) {
+                        QVERIFY_NO_FAILURE(navigateToConfigureView());
+                        QVERIFY_NO_FAILURE(clickSidebarButton(QStringLiteral("vehicleConfig_comp_Motors")));
+
+                        QQuickItem* sliders = findVisibleItem(_rootItem, QStringLiteral("apmSubMotor_sliders"), 3000);
+                        QVERIFY2(sliders, "ArduSub motor sliders not found");
+                        QVERIFY(!sliders->isEnabled());
+
+                        vehicle->setArmed(true, false /* showError */);
+                        QTRY_VERIFY_WITH_TIMEOUT(vehicle->armed(), 10000);
+                        QTRY_VERIFY_WITH_TIMEOUT(sliders->isEnabled(), 5000);
+                    });
 }

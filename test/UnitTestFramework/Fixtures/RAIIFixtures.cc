@@ -1,18 +1,21 @@
 #include "RAIIFixtures.h"
 
+#include <algorithm>
+#include <cstring>
+#include <memory>
+
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtNetwork/QNetworkRequest>
 
 #include "AppSettings.h"
 #include "Fact.h"
+#include "MavCommandQueue.h"
 #include "QGCLoggingCategory.h"
+#include "QGCLoggingCategoryManager.h"
 #include "QGCMAVLink.h"
 #include "RunGuard.h"
 #include "SettingsManager.h"
-
-#include <cstring>
-#include <memory>
 
 QGC_LOGGING_CATEGORY(RAIIFixturesLog, "Test.RAIIFixtures")
 
@@ -22,28 +25,8 @@ namespace TestFixtures {
 // SettingsFixture Implementation
 // ============================================================================
 
-SettingsFixture::SettingsFixture()
-{
-    AppSettings* appSettings = SettingsManager::instance()->appSettings();
-
-    // Save original values
-    _originalFirmware = static_cast<MAV_AUTOPILOT>(QGCMAVLink::firmwareClassToAutopilot(
-        static_cast<QGCMAVLink::FirmwareClass_t>(appSettings->offlineEditingFirmwareClass()->rawValue().toInt())));
-
-    _originalVehicleType = static_cast<MAV_TYPE>(QGCMAVLink::vehicleClassToMavType(
-        static_cast<QGCMAVLink::VehicleClass_t>(appSettings->offlineEditingVehicleClass()->rawValue().toInt())));
-}
-
 SettingsFixture::~SettingsFixture()
 {
-    // Restore original settings
-    AppSettings* appSettings = SettingsManager::instance()->appSettings();
-
-    appSettings->offlineEditingFirmwareClass()->setRawValue(QGCMAVLink::firmwareClass(_originalFirmware));
-
-    appSettings->offlineEditingVehicleClass()->setRawValue(QGCMAVLink::vehicleClass(_originalVehicleType));
-
-    // Restore any saved Fact values
     for (const SavedFact& saved : _savedFacts) {
         if (saved.fact) {
             saved.fact->setRawValue(saved.originalValue);
@@ -53,35 +36,35 @@ SettingsFixture::~SettingsFixture()
 
 void SettingsFixture::setOfflineFirmware(MAV_AUTOPILOT autopilot)
 {
-    AppSettings* appSettings = SettingsManager::instance()->appSettings();
-    appSettings->offlineEditingFirmwareClass()->setRawValue(QGCMAVLink::firmwareClass(autopilot));
+    setFactValue(SettingsManager::instance()->appSettings()->offlineEditingFirmwareClass(), QGCMAVLink::firmwareClass(autopilot));
 }
 
-void SettingsFixture::setOfflineVehicleType(MAV_TYPE vehicleType)
+void SettingsFixture::restoreOnExit(Fact* fact)
 {
-    AppSettings* appSettings = SettingsManager::instance()->appSettings();
-    appSettings->offlineEditingVehicleClass()->setRawValue(QGCMAVLink::vehicleClass(vehicleType));
+    if (!fact) {
+        qCWarning(RAIIFixturesLog) << "restoreOnExit: null Fact";
+        return;
+    }
+
+    if (std::ranges::none_of(_savedFacts, [fact](const SavedFact& saved) { return saved.fact == fact; })) {
+        _savedFacts.append({fact, fact->rawValue()});
+    }
 }
 
 void SettingsFixture::setFactValue(Fact* fact, const QVariant& value)
 {
-    if (!fact) {
-        qCWarning(RAIIFixturesLog) << "setFactValue: null Fact";
-        return;
+    restoreOnExit(fact);
+    if (fact) {
+        fact->setRawValue(value);
     }
-
-    // Save original value for restoration
-    _savedFacts.append({fact, fact->rawValue()});
-
-    // Set new value
-    fact->setRawValue(value);
 }
 
 // ============================================================================
 // NetworkReplyFixture Implementation
 // ============================================================================
 
-NetworkReplyFixture::NetworkReplyFixture(const QUrl& url, QObject* parent) : QNetworkReply(parent)
+NetworkReplyFixture::NetworkReplyFixture(const QUrl& url, QObject* parent)
+    : QNetworkReply(parent)
 {
     setUrl(url);
     open(QIODevice::ReadOnly | QIODevice::Unbuffered);
@@ -132,9 +115,7 @@ void NetworkReplyFixture::setBody(const QByteArray& body, const QString& content
     }
 }
 
-void NetworkReplyFixture::abort()
-{
-}
+void NetworkReplyFixture::abort() {}
 
 qint64 NetworkReplyFixture::readData(char* data, qint64 maxSize)
 {
@@ -220,12 +201,13 @@ QString TempFileFixture::path() const
 
 bool TempFileFixture::write(const QByteArray& content)
 {
-    if (!_file)
+    if (!_file) {
         return false;
+    }
 
     _file->seek(0);
     _file->resize(0);
-    return _file->write(content) == content.size();
+    return (_file->write(content) == content.size()) && _file->flush();
 }
 
 bool TempFileFixture::write(const QString& content)
@@ -235,8 +217,9 @@ bool TempFileFixture::write(const QString& content)
 
 QByteArray TempFileFixture::readAll()
 {
-    if (!_file)
+    if (!_file) {
         return QByteArray();
+    }
 
     _file->seek(0);
     return _file->readAll();
@@ -246,9 +229,9 @@ QByteArray TempFileFixture::readAll()
 // TempJsonFileFixture Implementation
 // ============================================================================
 
-TempJsonFileFixture::TempJsonFileFixture(const QString& templateName) : _file(templateName)
-{
-}
+TempJsonFileFixture::TempJsonFileFixture(const QString& templateName)
+    : _file(templateName)
+{}
 
 TempJsonFileFixture::~TempJsonFileFixture() = default;
 
@@ -290,10 +273,26 @@ QJsonDocument TempJsonFileFixture::readJson(QJsonParseError* error)
 }
 
 // ============================================================================
+// MavCommandAckTimeoutFixture Implementation
+// ============================================================================
+
+MavCommandAckTimeoutFixture::MavCommandAckTimeoutFixture(int timeoutMs)
+    : _previousOverride(MavCommandQueue::testAckTimeoutOverride())
+{
+    MavCommandQueue::setTestAckTimeoutOverride(timeoutMs);
+}
+
+MavCommandAckTimeoutFixture::~MavCommandAckTimeoutFixture()
+{
+    MavCommandQueue::setTestAckTimeoutOverride(_previousOverride);
+}
+
+// ============================================================================
 // TempDirFixture Implementation
 // ============================================================================
 
-TempDirFixture::TempDirFixture() : _dir(std::make_unique<QTemporaryDir>())
+TempDirFixture::TempDirFixture()
+    : _dir(std::make_unique<QTemporaryDir>())
 {
     if (!_dir->isValid()) {
         qCWarning(RAIIFixturesLog) << "TempDirFixture: failed to create temp directory";
@@ -310,8 +309,9 @@ QString TempDirFixture::path() const
 
 QString TempDirFixture::createFile(const QString& relativePath, const QByteArray& content)
 {
-    if (!_dir)
+    if (!_dir) {
         return QString();
+    }
 
     const QString fullPath = _dir->path() + "/" + relativePath;
 
@@ -330,6 +330,26 @@ QString TempDirFixture::createFile(const QString& relativePath, const QByteArray
     }
 
     return fullPath;
+}
+
+// ============================================================================
+// LoggingCategoryFixture Implementation
+// ============================================================================
+
+LoggingCategoryFixture::LoggingCategoryFixture(const QString& category)
+    : _category(category)
+    , _wasEnabled(QGCLoggingCategoryManager::instance()->isCategoryEnabled(category))
+{
+    if (!_wasEnabled) {
+        QGCLoggingCategoryManager::instance()->setCategoryEnabled(_category, true);
+    }
+}
+
+LoggingCategoryFixture::~LoggingCategoryFixture()
+{
+    if (!_wasEnabled) {
+        QGCLoggingCategoryManager::instance()->setCategoryEnabled(_category, false);
+    }
 }
 
 }  // namespace TestFixtures

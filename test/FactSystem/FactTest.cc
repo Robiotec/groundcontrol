@@ -1,10 +1,14 @@
 #include "FactTest.h"
-#include <QtTest/QSignalSpy>
 
 #include <cstdlib>
 
+#include <QtTest/QSignalSpy>
+
 #include "Fact.h"
 #include "FactMetaData.h"
+#include "RAIIFixtures.h"
+#include "SettingsManager.h"
+#include "UnitsSettings.h"
 
 void FactTest::_constructWithTypeAndName_test()
 {
@@ -15,13 +19,33 @@ void FactTest::_constructWithTypeAndName_test()
     QCOMPARE(fact.type(), FactMetaData::valueTypeInt32);
 }
 
+void FactTest::_bareBoolConstructorInitialValueType_test()
+{
+    Fact fact(0, "BoolParam", FactMetaData::valueTypeBool);
+
+    QCOMPARE(fact.rawValue().typeId(), QMetaType::Bool);
+    QCOMPARE(fact.rawValue().toBool(), false);
+
+    fact.setRawValue(false);
+    QCOMPARE(fact.rawValue().typeId(), QMetaType::Bool);
+    QCOMPARE(fact.rawValue().toBool(), false);
+
+    fact.setRawValue(true);
+    QCOMPARE(fact.rawValue().typeId(), QMetaType::Bool);
+    QCOMPARE(fact.rawValue().toBool(), true);
+
+    fact.setRawValue(false);
+    QCOMPARE(fact.rawValue().typeId(), QMetaType::Bool);
+    QCOMPARE(fact.rawValue().toBool(), false);
+}
+
 void FactTest::_selectedBitmaskStringsBit31_test()
 {
     // Bit 31 bitmask values (0x80000000) exceed INT_MAX. The selection logic must
     // compare them unsigned or bit-31 entries never report as selected.
     Fact fact(0, "BitmaskParam", FactMetaData::valueTypeUint32);
 
-    auto *meta = fact.metaData();
+    auto* meta = fact.metaData();
     QVERIFY(meta);
     meta->addBitmaskInfo("Bit 0", QVariant(1u << 0));
     meta->addBitmaskInfo("Bit 31", QVariant(1u << 31));
@@ -34,7 +58,7 @@ void FactTest::_labelFallback_test()
 {
     Fact fact(0, "FallbackParam", FactMetaData::valueTypeInt32);
 
-    auto *meta = fact.metaData();
+    auto* meta = fact.metaData();
     QVERIFY(meta);
 
     // No label, no short description -> falls back to name
@@ -80,7 +104,7 @@ void FactTest::_setCookedValueWithTranslator_test()
 {
     Fact fact(0, "RadParam", FactMetaData::valueTypeDouble);
 
-    auto *meta = fact.metaData();
+    auto* meta = fact.metaData();
     QVERIFY(meta);
     meta->setRawUnits("radians");
 
@@ -93,12 +117,33 @@ void FactTest::_setCookedValueWithTranslator_test()
     QCOMPARE_FUZZY(fact.cookedValue().toDouble(), 180.0, 1e-5);
 }
 
+void FactTest::_areaUnitsHectaresRoundTrip_test()
+{
+    Fact* const areaUnitsFact = SettingsManager::instance()->unitsSettings()->areaUnits();
+    const QVariant savedUnits = areaUnitsFact->rawValue();
+    const auto restoreUnits = qScopeGuard([areaUnitsFact, savedUnits] { areaUnitsFact->setRawValue(savedUnits); });
+    areaUnitsFact->setRawValue(UnitsSettings::AreaUnitsHectares);
+
+    constexpr double squareMeters = 25000.0;
+    const double hectares = FactMetaData::squareMetersToAppSettingsAreaUnits(squareMeters).toDouble();
+    QCOMPARE_FUZZY(hectares, 2.5, 1e-9);
+    QCOMPARE_FUZZY(FactMetaData::appSettingsAreaUnitsToSquareMeters(hectares).toDouble(), squareMeters, 1e-9);
+
+    Fact fact(0, "Area", FactMetaData::valueTypeDouble);
+    fact.metaData()->setRawUnits("m^2");
+    fact.setRawValue(squareMeters);
+    QCOMPARE_FUZZY(fact.cookedValue().toDouble(), hectares, 1e-9);
+
+    fact.setCookedValue(fact.cookedValue());
+    QCOMPARE_FUZZY(fact.rawValue().toDouble(), squareMeters, 1e-9);
+}
+
 void FactTest::_rawToCooked_test()
 {
     // Converts an arbitrary raw value through the fact's own translator
     Fact fact(0, "RadParam", FactMetaData::valueTypeDouble);
 
-    auto *meta = fact.metaData();
+    auto* meta = fact.metaData();
     QVERIFY(meta);
     meta->setRawUnits("radians");
 
@@ -109,11 +154,42 @@ void FactTest::_rawToCooked_test()
     QCOMPARE(plainFact.rawToCooked(QVariant(42.0)).toDouble(), 42.0);
 }
 
+void FactTest::_appSettingsUnitsChanged_test()
+{
+    Fact* const verticalUnitsFact = SettingsManager::instance()->unitsSettings()->verticalDistanceUnits();
+    TestFixtures::SettingsFixture saved;
+    saved.setFactValue(verticalUnitsFact, UnitsSettings::VerticalDistanceUnitsMeters);
+
+    Fact fact(0, "Altitude", FactMetaData::valueTypeDouble);
+    fact.metaData()->setRawUnits("vertical m");
+    fact.metaData()->setRawIncrement(0.1);
+    fact.setRawValue(50.0);
+    QCOMPARE(fact.cookedUnits(), QStringLiteral("m"));
+    QCOMPARE(fact.decimalPlaces(), 1);
+
+    QSignalSpy cookedValuesSpy(&fact, &Fact::cookedValuesChanged);
+    QSignalSpy valueSpy(&fact, &Fact::valueChanged);
+    QSignalSpy rawValueSpy(&fact, &Fact::rawValueChanged);
+    QVERIFY(cookedValuesSpy.isValid());
+    QVERIFY(valueSpy.isValid());
+    QVERIFY(rawValueSpy.isValid());
+
+    verticalUnitsFact->setRawValue(UnitsSettings::VerticalDistanceUnitsFeet);
+
+    QCOMPARE(fact.cookedUnits(), QStringLiteral("ft"));
+    QCOMPARE_FUZZY(fact.cookedValue().toDouble(), 164.042, 1e-3);
+    QCOMPARE(fact.decimalPlaces(), 0);
+    QCOMPARE(fact.rawValue().toDouble(), 50.0);
+    QCOMPARE(cookedValuesSpy.count(), 1);
+    QCOMPARE(valueSpy.count(), 1);
+    QCOMPARE(rawValueSpy.count(), 0);
+}
+
 void FactTest::_validateValid_test()
 {
     Fact fact(0, "IntParam", FactMetaData::valueTypeInt32);
 
-    auto *meta = fact.metaData();
+    auto* meta = fact.metaData();
     QVERIFY(meta);
     meta->setRawMin(QVariant(0));
     meta->setRawMax(QVariant(100));
@@ -126,7 +202,7 @@ void FactTest::_validateInvalid_test()
 {
     Fact fact(0, "IntParam", FactMetaData::valueTypeInt32);
 
-    auto *meta = fact.metaData();
+    auto* meta = fact.metaData();
     QVERIFY(meta);
     meta->setRawMin(QVariant(0));
     meta->setRawMax(QVariant(100));
@@ -139,7 +215,7 @@ void FactTest::_validateConvertOnly_test()
 {
     Fact fact(0, "IntParam", FactMetaData::valueTypeInt32);
 
-    auto *meta = fact.metaData();
+    auto* meta = fact.metaData();
     QVERIFY(meta);
     meta->setRawMin(QVariant(0));
     meta->setRawMax(QVariant(100));
@@ -153,7 +229,7 @@ void FactTest::_clampOutOfRange_test()
 {
     Fact fact(0, "IntParam", FactMetaData::valueTypeInt32);
 
-    auto *meta = fact.metaData();
+    auto* meta = fact.metaData();
     QVERIFY(meta);
     meta->setRawMin(QVariant(0));
     meta->setRawMax(QVariant(100));
@@ -199,7 +275,7 @@ void FactTest::_enumIndexUnknownValueNoSyncSignal_test()
     const QVariantList values = {QVariant(0), QVariant(1), QVariant(2), QVariant(3)};
     fact.setEnumInfo(strings, values);
 
-    fact.setRawValue(QVariant(42)); // Not in enum list
+    fact.setRawValue(QVariant(42));  // Not in enum list
 
     QSignalSpy spy(&fact, &Fact::enumsChanged);
     QVERIFY(spy.isValid());
@@ -277,7 +353,7 @@ void FactTest::_valueEqualsDefault_test()
 {
     Fact fact(0, "DefParam", FactMetaData::valueTypeInt32);
 
-    auto *meta = fact.metaData();
+    auto* meta = fact.metaData();
     QVERIFY(meta);
     meta->setRawDefaultValue(QVariant(42));
 

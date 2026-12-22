@@ -8,35 +8,23 @@ import QGroundControl.Controls
 ColumnLayout {
     spacing: _rowSpacing
 
-    readonly property int _MAV_AUTOPILOT_GENERIC:       0
-    readonly property int _MAV_AUTOPILOT_PX4:           12
-    readonly property int _MAV_AUTOPILOT_ARDUPILOTMEGA: 3
-    readonly property int _MAV_TYPE_FIXED_WING:         1
-    readonly property int _MAV_TYPE_QUADROTOR:          2
-
     function saveSettings() {
-        switch (firmwareTypeCombo.currentIndex) {
-        case 0:
-            subEditConfig.firmware = _MAV_AUTOPILOT_PX4
-            break
-        case 1:
-            subEditConfig.firmware = _MAV_AUTOPILOT_ARDUPILOTMEGA
-            if (vehicleTypeCombo.currentIndex === 1) {          // Hardcoded _MAV_TYPE_FIXED_WING
-                subEditConfig.vehicle = _MAV_TYPE_FIXED_WING
-            } else {
-                subEditConfig.vehicle = _MAV_TYPE_QUADROTOR
-            }
-            break
-        default:
-            subEditConfig.firmware = _MAV_AUTOPILOT_GENERIC
-            break
+        subEditConfig.firmware = firmwareTypeCombo.selectedFirmware
+        if (firmwareTypeCombo.apmFirmwareSelected) {
+            subEditConfig.vehicle = vehicleTypeCombo.selectedVehicle
+            subEditConfig.firmwareVersion = apmFirmwareVersionCombo.currentText
+        } else {
+            subEditConfig.vehicle = MAVLinkEnums.MAV_TYPE_QUADROTOR
+            subEditConfig.firmwareVersion = ""
         }
         subEditConfig.sendStatus = sendStatus.checked
         subEditConfig.apmStartFreshParams = apmStartFreshParams.checked
         subEditConfig.enableCamera = enableCamera.checked
         subEditConfig.enableGimbal = enableGimbal.checked
         subEditConfig.enableProximity = enableProximity.checked
+        subEditConfig.enableADSB = enableADSB.checked
         subEditConfig.incrementVehicleId = incrementVehicleId.checked
+        subEditConfig.homeLocation = homeLocationCombo.currentIndex
         subEditConfig.cameraCaptureVideo = cameraCaptureVideo.checked
         subEditConfig.cameraCaptureImage = cameraCaptureImage.checked
         subEditConfig.cameraHasModes = cameraHasModes.checked
@@ -59,23 +47,16 @@ ColumnLayout {
     }
 
     Component.onCompleted: {
-        switch (subEditConfig.firmware) {
-        case _MAV_AUTOPILOT_PX4:
-            firmwareTypeCombo.currentIndex = 0
-            break
-        case _MAV_AUTOPILOT_ARDUPILOTMEGA:
-            firmwareTypeCombo.currentIndex = 1
-            break
-        default:
-            firmwareTypeCombo.currentIndex = 2
-            break
+        let firmwareIndex = firmwareTypeCombo._firmwareValues.indexOf(subEditConfig.firmware)
+        if (firmwareIndex < 0) {
+            // Entries are ordered supported firmwares first, Generic last resort
+            firmwareIndex = 0
         }
-        if (subEditConfig.vehicle === _MAV_TYPE_FIXED_WING) {          // Hardcoded _MAV_TYPE_FIXED_WING
-            vehicleTypeCombo.currentIndex = 1
-        } else {
-            vehicleTypeCombo.currentIndex = 0
-        }
+        firmwareTypeCombo.currentIndex = firmwareIndex
+        vehicleTypeCombo.currentIndex = Math.max(vehicleTypeCombo._vehicleValues.indexOf(subEditConfig.vehicle), 0)
+        apmFirmwareVersionCombo.currentIndex = Math.max(apmFirmwareVersionCombo.model.indexOf(subEditConfig.firmwareVersion), 0)
         videoStreamTypeCombo.currentIndex = subEditConfig.videoStreamType
+        homeLocationCombo.currentIndex = subEditConfig.homeLocation
     }
 
     QGCCheckBoxSlider {
@@ -107,6 +88,13 @@ ColumnLayout {
     }
 
     QGCCheckBoxSlider {
+        id: enableADSB
+        Layout.fillWidth: true
+        text: qsTr("Enable ADS-B Vehicles")
+        checked: subEditConfig.enableADSB
+    }
+
+    QGCCheckBoxSlider {
         id: incrementVehicleId
         Layout.fillWidth: true
         text: qsTr("Increment Vehicle Id")
@@ -117,17 +105,61 @@ ColumnLayout {
         id: firmwareTypeCombo
         Layout.fillWidth: true
         label: qsTr("Firmware Type")
-        model: [ qsTr("PX4 Pro"), qsTr("ArduPilot"), qsTr("Generic MAVLink") ]
+        model: _firmwareEntries.map(entry => entry.name)
 
-        property bool apmFirmwareSelected: currentIndex === 1
+        readonly property var _firmwareEntries: {
+            let entries = []
+            if (QGroundControl.px4ProFirmwareSupported) {
+                entries.push({ value: MAVLinkEnums.MAV_AUTOPILOT_PX4, name: qsTr("PX4 Pro") })
+            }
+            if (QGroundControl.apmFirmwareSupported) {
+                entries.push({ value: MAVLinkEnums.MAV_AUTOPILOT_ARDUPILOTMEGA, name: qsTr("ArduPilot") })
+            }
+            if (QGroundControl.betaflightFirmwareSupported) {
+                entries.push({ value: MAVLinkEnums.MAV_AUTOPILOT_BETAFLIGHT, name: qsTr("Betaflight") })
+            }
+            entries.push({ value: MAVLinkEnums.MAV_AUTOPILOT_GENERIC, name: qsTr("Generic MAVLink") })
+            return entries
+        }
+        readonly property var _firmwareValues: _firmwareEntries.map(entry => entry.value)
+        readonly property int selectedFirmware: currentIndex >= 0 ? _firmwareValues[currentIndex] : _firmwareValues[0]
+        readonly property bool apmFirmwareSelected: selectedFirmware === MAVLinkEnums.MAV_AUTOPILOT_ARDUPILOTMEGA
     }
 
     LabelledComboBox {
-        id:                     vehicleTypeCombo
-        Layout.fillWidth:  true
-        label:                  qsTr("Vehicle Type")
-        model:                  [ qsTr("ArduCopter"), qsTr("ArduPlane") ]
-        visible:                firmwareTypeCombo.apmFirmwareSelected
+        id: vehicleTypeCombo
+        Layout.fillWidth: true
+        label: qsTr("Vehicle Type")
+        model: _vehicleEntries.map(entry => entry.name)
+        visible: firmwareTypeCombo.apmFirmwareSelected
+
+        readonly property var _vehicleEntries: [
+            { value: MAVLinkEnums.MAV_TYPE_QUADROTOR, name: qsTr("ArduCopter") },
+            { value: MAVLinkEnums.MAV_TYPE_FIXED_WING, name: qsTr("ArduPlane") },
+            { value: MAVLinkEnums.MAV_TYPE_SUBMARINE, name: qsTr("ArduSub") },
+            { value: MAVLinkEnums.MAV_TYPE_GROUND_ROVER, name: qsTr("ArduRover") }
+        ]
+        readonly property var _vehicleValues: _vehicleEntries.map(entry => entry.value)
+        readonly property int selectedVehicle: _vehicleValues[Math.max(currentIndex, 0)]
+    }
+
+    LabelledComboBox {
+        id: apmFirmwareVersionCombo
+        Layout.fillWidth: true
+        label: qsTr("Firmware Version")
+        model: QGroundControl.mockLinkApmFirmwareVersions(vehicleTypeCombo.selectedVehicle)
+        visible: firmwareTypeCombo.apmFirmwareSelected
+    }
+
+    LabelledComboBox {
+        id: homeLocationCombo
+        Layout.fillWidth: true
+        label: qsTr("Home Location")
+        model: [
+            qsTr("PX4 SITL Default"),
+            qsTr("ArduPilot SITL Default"),
+            qsTr("Terrain Test")
+        ]
     }
 
     QGCCheckBoxSlider {
@@ -146,7 +178,7 @@ ColumnLayout {
         }
     }
 
-    SettingsGroupLayout {
+    QGCGroupBox {
         Layout.fillWidth: true
         heading: qsTr("Camera Capabilities")
         visible: enableCamera.checked
@@ -239,7 +271,7 @@ ColumnLayout {
         }
     }
 
-    SettingsGroupLayout {
+    QGCGroupBox {
         Layout.fillWidth: true
         heading: qsTr("Gimbal Capabilities")
         visible: enableGimbal.checked

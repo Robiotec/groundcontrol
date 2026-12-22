@@ -1,469 +1,507 @@
 # QGroundControl Tools
 
-This directory contains development tools, scripts, and configuration files for QGroundControl.
-
-> For the condensed day-to-day workflow, see [AGENTS.md](../AGENTS.md). This file is the full
-> reference for every `just` recipe and standalone script.
-
-## Table of Contents
-
-- [Quick Start](#quick-start)
-- [Directory Structure](#directory-structure)
-- [Just Command Reference](#just-command-reference)
-- [Direct Script Usage](#direct-script-usage)
-- [Development Scripts](#development-scripts)
-- [Setup Scripts](#setup-scripts)
-- [Static Analyzers](#static-analyzers)
-- [Shared Utilities](#shared-utilities)
-- [Debugging Tools](#debugging-tools)
-- [Simulation Tools](#simulation-tools)
-- [Translation Tools](#translation-tools)
-- [Code Quality Tools](#code-quality-tools)
-- [VS Code Integration](#vs-code-integration)
-- [Centralized Configuration](#centralized-configuration)
+Development tools, scripts, and configuration for QGroundControl: the full reference for every `just`
+recipe and standalone script. [AGENTS.md](../AGENTS.md) has the day-to-day workflow.
 
 ## Quick Start
 
-Common commands are wrapped in a `justfile` (requires `just` >=1.30 for `home_directory()`;
-`apt install just` on Ubuntu ships 1.21, which is too old):
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then the locked `dev` Python
+profile, which includes `just`, into `tools/.venv`:
 
 ```bash
-# One-time: install `just` (pulls rust-just into .venv via uv)
-python3 tools/setup/install_python.py dev
+uv run --frozen --project tools python tools/setup/install_python.py dev
+. tools/.venv/bin/activate   # PowerShell: . tools/.venv/Scripts/Activate.ps1
 
-# or: brew install just / cargo install just / pipx install rust-just
-```
-
-Everyday loop:
-
-```bash
 just             # List all recipes
-just setup       # First-time: deps + submodules + configure + build
+just setup       # First time: deps + Qt + configure + build
 just build       # Incremental build
-just check       # lint + test — run before declaring done
+just check       # lint + Python tooling tests + application tests; run before declaring done
 ```
 
-Full recipe list, grouped by purpose: [Just Command Reference](#just-command-reference). `just`
-reads shared version/config from `.github/build-config.json` (Qt/CMake/GStreamer versions) — see
-[Centralized Configuration](#centralized-configuration).
+A separately installed `just` (`brew install just`, `cargo install just`) must be 1.48 or newer for the
+justfile's `set lazy`; Ubuntu's `apt install just` is too old.
 
 ## Directory Structure
 
 ```text
 tools/
-├── analyze.py               # Static analysis and formatting (clang-format, clang-tidy, cppcheck, clazy)
+├── _bootstrap.py            # Import bootstrap for entry scripts (tools/ on sys.path, CI debug hooks)
+├── analyze.py               # Static analysis and formatting (clang-format, clang-tidy, clazy, qmllint, qmlformat)
 ├── build_profile.py         # Summarize Ninja and Clang time-trace build hotspots
 ├── check_deps.py            # Check for outdated dependencies
+├── ci_script_index.py       # Generate the CI script index in ci/README.md from module docstrings
 ├── clean.py                 # Clean build artifacts and caches
 ├── configure.py             # CMake configuration wrapper
-├── coverage.py               # Code coverage reports
-├── generate_docs.py         # Generate API docs (Doxygen)
-├── moccache.py              # Content-addressed cache for Qt moc (AUTOMOC wrapper)
-├── pre_commit.py            # Pre-commit hook runner
-├── pseudo_loc.py             # Generate pseudo-localized .ts files for layout testing
-├── release.py                # Semantic versioning and release automation
-├── run_tests.py              # Qt unit test runner
+├── coverage_report.py       # Code coverage reports
+├── moccache_launcher.py     # moccache entry point: the CMake AUTOMOC launcher and the stats/trim CLI
+├── pre_commit.py            # Pre-commit runner with CI summaries
+├── terrain_tiles.py         # Terrarium elevation tiles from Copernicus GLO-30 (GeoMap)
+├── update_gstreamer.py      # Pin a GStreamer SDK release (versions and package checksums) in build-config.json
+├── update_px4_metadata.py   # Refresh the bundled PX4 airframe and parameter metadata
+├── validate_cmake_presets.py # CMake presets against the locked cmake package's schema (hook)
+├── validate_configs.py      # Cross-field checks for build-config.json and link exceptions
+├── pyproject.toml, uv.lock  # Locked Python tooling groups
+├── analyzers/               # analyze.py backends and QGC-specific analyzers
+├── ci/                      # GitHub Actions entrypoints, grouped by CI concern
+├── coding-style/            # Code style examples
+├── common/                  # Shared Python utilities
 ├── configs/                 # Tool configuration files
-│   └── ccache.conf          # ccache configuration
-├── analyzers/                # Static analysis scripts
-│   └── vehicle_null_check.py
-├── coding-style/             # Code style examples
-├── common/                   # Shared Python utilities
-│   ├── patterns.py          # QGC regex patterns
-│   └── file_traversal.py    # File discovery
-├── debuggers/                # Debugging tools
-│   ├── gdb-pretty-printers/ # GDB/LLDB Qt type formatters
-│   ├── profile.sh           # Profiling (valgrind, perf)
-│   ├── qt6.natvis           # Visual Studio debugger visualizers
-│   └── valgrind.supp        # Valgrind suppressions
-├── generators/                # Build-time code generation (mavlink enums, config/settings QML)
-├── schemas/                   # JSON schemas for editor validation
-├── setup/                     # Environment setup scripts
-├── simulation/                # Vehicle simulators
-│   ├── mock_vehicle.py      # Lightweight MAVLink simulator
-│   └── run-arducopter-sitl.sh  # ArduCopter SITL (Docker)
-└── translations/              # Translation tools
+│   ├── ccache.conf          # ccache configuration
+│   ├── cliff.toml           # git-cliff release-notes sections (just release-notes)
+│   ├── Doxyfile             # Doxygen API docs, run from the repository root
+│   ├── editorconfig-checker.json # editorconfig-checker exclusions and relaxed checks
+│   ├── gersemirc.yaml       # gersemi CMake formatter trial (manual hook)
+│   ├── lychee.toml          # Link checker settings and dated URL exceptions
+│   ├── trufflehog-exclude.txt # Paths the trufflehog pre-commit hook skips
+│   └── yamlfmt.yaml         # yamlfmt YAML formatter trial (manual hook)
+├── debuggers/               # Debugger formatters, profiling, Android memory capture, Valgrind suppressions
+├── generators/              # Code generation (MAVLink enums, config/settings QML)
+├── moccache/                # Content-addressed cache for Qt moc (AUTOMOC wrapper)
+├── qgc_tools/               # Shared policy: Python environment, configure presets, Docker variants
+├── setup/                   # Environment setup scripts
+├── simulation/              # Vehicle simulators
+├── terrain/                 # Terrain tile generation package (see terrain_tiles.py)
+├── tests/                   # pytest suite for tools/ (CI script and contract tests in tests/ci/)
+└── translations/            # Translation tools (lupdate, JSON extraction, pseudo-localization)
 ```
 
 ## Just Command Reference
 
-All recipes are defined in [`../justfile`](../justfile) and grouped there by section. Run `just`
-with no arguments to print this list from the tool itself.
+Recipes are defined in [`../justfile`](../justfile). `BUILD_TYPE` (default `Debug`), `JOBS` (default: all
+cores), and `QT_DIR` override the build recipes.
 
 ### Setup
 
-| Recipe            | Description                                                       |
-| ----------------- | ----------------------------------------------------------------- |
-| `just deps`       | Install system build dependencies (Debian/Ubuntu, via `sudo apt`) |
-| `just submodules` | Initialize/update git submodules                                  |
+| Recipe           | Description                                                              |
+| ---------------- | ------------------------------------------------------------------------ |
+| `just deps`      | Install system build dependencies for this host (uses sudo)              |
+| `just qt [ARGS]` | Install the configured Qt into `~/Qt` unless found; `--dry-run` previews |
+| `just vscode`    | Install missing VS Code workspace files from tracked templates           |
 
 ### Build
 
-| Recipe              | Description                                                                                      |
-| ------------------- | ------------------------------------------------------------------------------------------------ |
-| `just configure`    | Configure CMake build (Debug by default; pulls submodules first)                                 |
-| `just build`        | Build the project (uses all cores by default; override with `JOBS=N`)                            |
-| `just release`      | Configure and build in Release mode (testing disabled)                                           |
-| `just clean [ARGS]` | Clean the build directory; forwards `ARGS` to `tools/clean.py` (`--cache`, `--all`, `--dry-run`) |
-| `just rebuild`      | `clean` + `configure` + `build`                                                                  |
-| `just setup`        | Full first-time setup: `deps` + `submodules` + `configure` + `build`                             |
+| Recipe              | Description                                                   |
+| ------------------- | ------------------------------------------------------------- |
+| `just configure`    | Configure with the `default*` CMake preset for the build type |
+| `just build`        | Incremental build                                             |
+| `just release`      | Configure and build Release (testing disabled)                |
+| `just clean [ARGS]` | Clean the build directory ([clean.py](#cleanpy) flags)        |
+| `just rebuild`      | `clean` + `configure` + `build`                               |
+| `just setup`        | `deps` + `qt` + `configure` + `build`                         |
 
 ### Quality
 
-| Recipe            | Description                                                                                    |
-| ----------------- | ---------------------------------------------------------------------------------------------- |
-| `just test`       | Run unit tests via ctest; defaults to labels `Unit`/`Integration`, excluding `Flaky`/`Network` |
-| `just lint`       | Run all pre-commit checks (`pre-commit run --all-files`)                                       |
-| `just format`     | Check code formatting with clang-format (no changes)                                           |
-| `just format-fix` | Apply clang-format fixes                                                                       |
-| `just analyze`    | Run static analysis (`tools/analyze.py`, default tool clang-tidy)                              |
-| `just coverage`   | Build with coverage instrumentation, run tests, generate report                                |
-| `just check`      | `lint` + `test` — run before declaring a task done                                             |
+| Recipe                          | Description                                                              |
+| ------------------------------- | ------------------------------------------------------------------------ |
+| `just test`                     | CTest, labels `Unit`/`Integration`, excluding `Flaky`/`Network`          |
+| `just test-python [ARGS]`       | Python tooling tests with CI's dependency groups, parallel, random order |
+| `just lint [ARGS]`              | prek hooks on all files; `ARGS` select hooks or stages                   |
+| `just lint-docs [ARGS]`         | Docs hooks on English pages; `--changed` for branch changes only         |
+| `just format`                   | Check clang-format on lines changed since the default branch             |
+| `just format-fix`               | Apply clang-format to those lines                                        |
+| `just format-fix-python [ARGS]` | Apply Ruff fixes and formatting (also Python blocks in Markdown)         |
+| `just analyze`                  | [analyze.py](#analyzepy) (clang-tidy on changed files)                   |
+| `just coverage`                 | Coverage build, tests, and [report](#coverage_reportpy)                  |
+| `just check`                    | `lint` + `test-python` + `test`                                          |
 
-Override `test` label filters via environment variables or positional args:
-
-```bash
-just test                              # LABELS=Unit|Integration EXCLUDE=Flaky|Network (defaults)
-LABELS="Slow" just test                # override via env var
-just test "Slow" "Network"             # override via positional args (labels, exclude)
-```
+`just test` takes label filters from `LABELS`/`EXCLUDE` or positional arguments
+(`just test "Slow" "Network"`); see [Running Tests](../test/README.md#running-tests).
 
 ### Run & Deploy
 
-| Recipe        | Description                                                                     |
-| ------------- | ------------------------------------------------------------------------------- |
-| `just run`    | Launch the built `QGroundControl` binary                                        |
-| `just docs`   | Build the VitePress documentation site (`npm run docs:build`)                   |
-| `just docker` | Build inside the Ubuntu Docker container (`deploy/docker/run-docker.sh ubuntu`) |
+| Recipe        | Description                                          |
+| ------------- | ---------------------------------------------------- |
+| `just run`    | Launch the built `QGroundControl` binary             |
+| `just docs`   | Build the VitePress docs site (`npm run docs:build`) |
+| `just docker` | Build the `ubuntu` Docker variant                    |
 
 ### Utilities
 
-| Recipe            | Description                                                                          |
-| ----------------- | ------------------------------------------------------------------------------------ |
-| `just info`       | Print resolved build configuration (Qt version/dir, CMake min, GStreamer, jobs, ...) |
-| `just check-deps` | Check dependency and submodule versions (`tools/check_deps.py`)                      |
-| `just distclean`  | Clean build, caches, generated files, and `node_modules/`                            |
+| Recipe                          | Description                                                              |
+| ------------------------------- | ------------------------------------------------------------------------ |
+| `just info`                     | Print Qt, CMake, and GStreamer versions and build settings               |
+| `just check-deps`               | Check dependency and tool versions ([check_deps.py](#check_depspy))      |
+| `just check-gstreamer`          | Find the latest GStreamer patch common to all SDK platforms              |
+| `just update-gstreamer VERSION` | Pin a GStreamer SDK release ([update_gstreamer.py](#update_gstreamerpy)) |
+| `just translations [--check]`   | Update [translation sources](translations/README.md)                     |
+| `just distclean`                | Clean build, caches, generated files, and `node_modules/`                |
+| `just validate-configs`         | Check [build settings](#centralized-configuration) and link exceptions   |
+| `just release-notes TAG`        | Draft [release notes](#release-notes) for a `vX.Y.Z` tag                 |
+| `just lint-qml-build`           | qmllint all QML against the build's type information (needs a build)     |
 
 ## Direct Script Usage
 
-Prefer `just` recipes for common tasks; call the underlying scripts directly for flags a recipe
-doesn't expose — see [Development Scripts](#development-scripts) for the per-script flag reference.
+Use the scripts directly for flags a recipe doesn't expose; `--help` lists them. Run from the repository
+root with `tools/.venv` activated, or prefix with `uv run --frozen --project tools --group dev`.
 
-```bash
-# Run tools/ Python tests
-cd tools && uv run --extra scripts --extra test pytest tests/ -q
-```
+`tools/configure.py` (behind `just configure`) needs the Qt kit's `qt-cmake`. It takes it from `--qt-root`
+(`QT_DIR` for `just`), `QT_ROOT_DIR`, or the newest standard Qt install (`~/Qt`, then `/opt/Qt` on Linux or
+`/Applications/Qt` on macOS; `C:/Qt`, then `~/Qt` on Windows). Use `--no-qt-cmake` only with an explicit
+target toolchain, as Android CI does. It configures into the preset's `binaryDir`, where
+`cmake --build --preset` and `ctest --preset` look; `-B` overrides it. Presets are described in
+[cmake/README.md](../cmake/README.md); put machine-local paths in `CMakeUserPresets.json`.
 
 ## Development Scripts
 
 ### analyze.py
 
-Run static analysis and formatting on source code. Underlies `just format`, `just format-fix`,
-and `just analyze`.
+Static analysis and formatting; underlies `just format`, `format-fix`, `analyze`, and `lint-qml-build`.
 
 ```bash
-./tools/analyze.py                              # Analyze changed files (default tool: clang-tidy)
-./tools/analyze.py --all                        # Analyze all files
-./tools/analyze.py --tool clang-format --fix    # Format changed files
-./tools/analyze.py --tool clang-format --all    # Check formatting (all files)
-./tools/analyze.py --tool cppcheck              # Use cppcheck instead of clang-tidy
-./tools/analyze.py src/Vehicle/                 # Analyze specific directory
+python tools/analyze.py                             # clang-tidy on changed files
+python tools/analyze.py --all                       # All files
+python tools/analyze.py src/Vehicle/                # A directory or file
+python tools/analyze.py --tool clang-format --fix   # Format changed lines
+python tools/analyze.py --tool clang-tidy --fix src/Vehicle/   # Apply clang-tidy fixes (refused in CI)
+python tools/analyze.py --tool clang-tidy --tool clazy --cache-dir .cache/analysis-results
 ```
 
-Other `--tool` choices: `clazy`, `qmllint`, `vehicle-null-check`, `qt-translate-noop-check`.
+Other `--tool` values: `qmllint`, `qmlformat` (check only), `vehicle-null-check`,
+`qt-translate-noop-check`.
+
+- **File selection:** without paths or `--all`, files changed since the merge base with the default branch
+  (or `PR_BASE_SHA`), including uncommitted and untracked ones; with no usable base, every file.
+- **clang-format** then checks only changed lines (new files in full), unlike the whole-file pre-commit
+  hook. `--all` or explicit paths check whole files.
+- **clang-tidy and Clazy** run in the Code Analysis workflow, not as pre-commit hooks. They read
+  `compile_commands.json` from `--build-dir` (default `build`) and need generated headers, not a full
+  build. Configure Ninja with `CMAKE_EXPORT_COMPILE_COMMANDS=ON`, `CMAKE_DISABLE_PRECOMPILE_HEADERS=ON`,
+  `CMAKE_AUTOGEN_ORIGIN_DEPENDS=OFF`, `CMAKE_GLOBAL_AUTOGEN_TARGET=ON`, and `QGC_UNITY_BUILD=OFF`, then
+  `cmake --build <dir> --target qgc-analysis-headers` (IWYU also needs `autogen`).
+- **CI's toolchain:** `tools/setup/install_analysis_tools.py` installs it (without IWYU); then
+  `source .cache/analysis-tools/env.sh`.
+- **QML:** `--tool qmllint --qml-build` checks against `<build-dir>/qml` after a build, so missing imports,
+  properties, and types are errors.
+
+Output files, profiling, and fix behavior are in [analyzers/README.md](analyzers/README.md); CI sharding
+and caching in the [Code Analysis notes](../.github/ci-notes/platforms.md#code-analysis).
+
+### pre_commit.py
+
+Runs the [`.pre-commit-config.yaml`](../.pre-commit-config.yaml) hooks with
+[prek](https://github.com/j178/prek) and CI-style summaries.
+
+```bash
+python tools/pre_commit.py --changed                       # Files changed vs PR_BASE_SHA or the default branch
+python tools/pre_commit.py --changed --category required   # Or required-wip, optional
+python tools/pre_commit.py --changed --hook ruff           # Only this hook (repeatable)
+python tools/pre_commit.py --install                       # Install the pre-commit and commit-msg hooks
+```
+
+- The Ruff and clang-format hooks only report. Fix with `just format-fix-python` or `just format-fix`;
+  the latter formats changed lines only, so for whole files run
+  `uv run --frozen --project tools --group lint python tools/analyzers/clang_format.py --fix FILE...`.
+- The required, WIP, and optional categories run as separate CI workflows; maintainers decide whether WIP
+  and optional findings need action.
+- A change to a linter's configuration or locked version rechecks everything it governs.
+- Manual-stage hooks need `--hook-stage manual`, for example `just lint gersemi --hook-stage manual`. They
+  include Vale, the Renovate and Packer validators, and the report-only formatter trials `gersemi`,
+  `yamlfmt`, and `qmlformat`. TruffleHog is manual-only until its verification behavior is reviewed.
+- The `qmllint` hook uses `qmllint` from `PATH`.
+- `pre-commit` accepts the same configuration and is kept as a fallback runner for one release.
+- CI's prek cache and `--prepare-cache` are described in the
+  [workflow notes](../.github/ci-notes/platforms.md#lint-docs-and-security-workflows).
 
 ### clean.py
 
-Clean build artifacts and caches. Underlies `just clean` and `just distclean`.
+Underlies `just clean` (build directory) and `just distclean` (`--all`).
 
 ```bash
-./tools/clean.py              # Clean build directory
-./tools/clean.py --all        # Clean everything (build, caches, generated files)
-./tools/clean.py --cache      # Clean only caches (ccache, pip, etc.)
-./tools/clean.py --dry-run    # Show what would be removed
+python tools/clean.py --cache     # Only repo-local caches: .cache (ccache, clangd index), tools/.cache, legacy .ccache
+python tools/clean.py --dry-run   # Show what would be removed
 ```
+
+`--all` also removes `node_modules/`, generated files, and Python bytecode outside virtual environments.
 
 ### build_profile.py
 
-Summarize build-time hotspots from Ninja logs and optional Clang time traces.
+Reports the slowest Ninja edges, rebuild churn, and Clang time traces.
 
 ```bash
-python3 ./tools/build_profile.py -B build                 # Report slowest Ninja edges and rebuild churn
-python3 ./tools/build_profile.py -B build --limit 25      # Show more rows per section
-python3 ./tools/build_profile.py -B build --json          # Machine-readable output
+python tools/build_profile.py -B build
 ```
 
-For per-translation-unit trace details, configure with `-DQGC_TIME_TRACE=ON`, rebuild, then rerun
-the report — it scans the build dir for Clang `-ftime-trace` JSON and highlights the slowest events.
+For per-file trace detail, configure with `-DQGC_TIME_TRACE=ON` and rebuild first. Task totals overlap
+because commands run in parallel; they are not elapsed time. The manual Build Profile workflow adds
+ClangBuildAnalyzer, pinned in `build-config.json`.
 
-### moccache.py
+### moccache/
 
-Content-addressed cache for Qt's moc, wired in automatically as the `CMAKE_AUTOMOC_EXECUTABLE`
-(controlled by the `QGC_USE_MOCCACHE` CMake option, ON by default, non-Windows). Clean builds,
-branch switches, and sibling build trees reuse previous moc runs. Misses fall through to the
-real moc and never fail the build. See the
-[dev guide Build Caching section](../docs/en/qgc-dev-guide/getting_started/index.md#build-caching)
-for the cache key, environment variable reference, and usage examples. Tests:
-`tools/tests/test_moccache.py`.
+Content-addressed cache for Qt's moc, used through `AUTOMOC_EXECUTABLE` while the `QGC_USE_MOCCACHE` CMake
+option is ON (default). Misses fall through to the real moc. Stats and trim commands run through
+`python tools/moccache_launcher.py`. Cache key, environment variables, and commands:
+[Build Caching](../docs/en/qgc-dev-guide/getting_started/index.md#build-caching).
 
-### coverage.py
+### coverage_report.py
 
-Generate code coverage reports. Wrapper around the CMake coverage targets. Underlies `just
-coverage`. Uses a dedicated `build-coverage/` directory by default (override with
-`-b`/`--build-dir`).
+Behind `just coverage`: builds the `Linux-coverage` preset in `build/Linux-coverage/` (`-b` overrides), runs
+the Unit then Integration tests (excluding `Flaky`/`Network`), and writes `coverage.xml` (Codecov),
+`coverage-summary.json`, and `coverage.html`. Needs `gcovr` (in `dev`).
 
 ```bash
-python3 ./tools/coverage.py              # Build with coverage, run tests, generate report
-python3 ./tools/coverage.py --report     # Generate report only (after tests)
-python3 ./tools/coverage.py --open       # Generate and open in browser
-python3 ./tools/coverage.py --clean      # Clean coverage data
+python tools/coverage_report.py --report   # Report from existing data only
+python tools/coverage_report.py --open     # Full run, then open the HTML
+python tools/coverage_report.py --clean    # Delete the coverage build directory
 ```
 
-Requires: `gcovr` (`pip install gcovr`, or `python3 tools/setup/install_python.py coverage`)
-
-**Direct CMake usage:**
-
-```bash
-cmake -B build -DQGC_ENABLE_COVERAGE=ON -DCMAKE_BUILD_TYPE=Debug
-cmake --build build
-ctest --test-dir build
-cmake --build build --target coverage-report  # XML + HTML from existing data
-cmake --build build --target coverage         # Run tests + generate XML + HTML
-cmake --build build --target coverage-check    # Run tests + generate report + enforce a coverage floor
-cmake --build build --target coverage-clean   # Clean .gcda files
-```
-
-### debuggers/profile.sh
-
-Profile QGC for performance and memory issues.
-
-```bash
-./tools/debuggers/profile.sh                # CPU profiling with perf
-./tools/debuggers/profile.sh --memcheck     # Memory leak detection (valgrind)
-./tools/debuggers/profile.sh --callgrind    # CPU profiling (valgrind)
-./tools/debuggers/profile.sh --massif       # Heap profiling (valgrind)
-./tools/debuggers/profile.sh --heaptrack    # Heap profiling (heaptrack)
-./tools/debuggers/profile.sh --sanitize     # Build with AddressSanitizer
-```
+- Reporting fails without `.gcda` counters, so it can't publish zero coverage.
+- ccache older than 4.10 (Ubuntu 24.04 ships 4.9.1) can't cache these compiles.
+- A build configured with `-DQGC_ENABLE_COVERAGE=ON` also has the targets `coverage` (Unit tests only,
+  then report), `coverage-report`, and `coverage-clean`.
 
 ### check_deps.py
 
-Check for outdated dependencies and submodules. Underlies `just check-deps`.
-
 ```bash
-python3 ./tools/check_deps.py              # Check all dependencies
-python3 ./tools/check_deps.py --submodules # Check git submodules only
-python3 ./tools/check_deps.py --qt         # Check Qt version
-python3 ./tools/check_deps.py --update     # Update submodules to latest
+python tools/check_deps.py               # All dependencies
+python tools/check_deps.py --qt          # Qt only
+python tools/check_deps.py --gstreamer   # Latest patch common to all SDK platforms
 ```
 
-### generate_docs.py
+### update_gstreamer.py
 
-Generate API documentation using Doxygen.
+`just update-gstreamer 1.28.9` sets `gstreamer.version.sdk` and the SHA-256 of the release's packages in
+`.github/build-config.json`, and writes nothing unless upstream has every package. Review the diff like any
+pin: configure holds SDK downloads to these checksums, and `mirror-gstreamer.yml` copies the packages to S3
+once the change reaches `master`.
+
+### API documentation (Doxygen)
 
 ```bash
-python3 ./tools/generate_docs.py          # Generate HTML docs
-python3 ./tools/generate_docs.py --open   # Generate and open in browser
-python3 ./tools/generate_docs.py --pdf    # Generate PDF (requires LaTeX)
-python3 ./tools/generate_docs.py --clean  # Clean generated docs
+doxygen tools/configs/Doxyfile   # From the repository root; HTML in docs/api/html/
 ```
 
-Requires: `doxygen`, `graphviz`
+Needs `doxygen` (`graphviz` for diagrams). The Doxygen workflow builds it weekly, and on pull requests only
+when the Doxyfile or workflow changes, because warnings don't fail the build. It is published at
+<https://mavlink.github.io/qgroundcontrol/api/>.
+
+### Release notes
+
+Release tags are created and pushed by hand.
+
+```bash
+just release-notes v5.1.5   # The notes release.yml drafts for this tag
+just release-notes v5.2.0   # Not tagged yet: commits since the last release reachable from HEAD
+```
+
+git-cliff groups Conventional Commit subjects as configured in `configs/cliff.toml`.
+
+### ci_script_index.py
+
+Regenerates the [CI script index](ci/README.md#script-index). Run it after adding, moving, or redescribing a
+CI script, or changing what runs it; the Python tests run `--check`.
+
+```bash
+python tools/ci_script_index.py
+```
+
+### PX4 metadata
+
+`update_px4_metadata.py` refreshes the bundled PX4 airframe (`AirframeFactMetaData.xml`) and parameter
+(`PX4ParameterFactMetaData.json`) metadata from artifacts.px4.io, replacing neither unless both downloads
+are valid. `px4-metadata.yml` runs it daily and opens a pull request on changes.
 
 ## Setup Scripts
 
-Scripts in `setup/` help configure development environments. They read configuration from
-`.github/build-config.json` for consistent versioning. `install_dependencies` is a Python package
-(`tools/setup/install_dependencies/`), invoked directly via its `__main__.py`.
-
-| Script                                    | Platform              | Description                                                                   |
-| ----------------------------------------- | --------------------- | ----------------------------------------------------------------------------- |
-| `install_dependencies --platform debian`  | Linux (Debian/Ubuntu) | Install build dependencies via apt                                            |
-| `install_dependencies --platform fedora`  | Linux (Fedora/RHEL)   | Install build dependencies via dnf                                            |
-| `install_dependencies --platform arch`    | Linux (Arch)          | Install build dependencies via pacman                                         |
-| `install_dependencies --platform macos`   | macOS                 | Install dependencies via Homebrew + GStreamer                                 |
-| `install_dependencies --platform windows` | Windows               | Install GStreamer (Vulkan SDK optional)                                       |
-| `install_python.py`                       | All                   | Install Python tools via uv or pip (see groups below)                         |
-| `install_qt.py`                           | All                   | Install Qt SDK via aqtinstall with QGC arch-directory resolution (used by CI) |
-| `build-gstreamer.py`                      | All                   | Build GStreamer from source (optional)                                        |
-| `build_android_openssl.py`                | Android               | Cross-compile OpenSSL as Qt-style Android libraries (optional)                |
-| `download_artifacts.py`                   | All                   | Download build artifacts (in `.github/scripts/`)                              |
-| `read_config.py`                          | All                   | Read `.github/build-config.json` (Python, cross-platform)                     |
-
-`install_python.py` installs dependency groups defined in `tools/pyproject.toml`:
-`scripts`, `precommit`, `test`, `ci` (default), `qt`, `coverage`, `dev`, `lint`, `all`.
-
-### Usage Examples
+Scripts in `setup/` configure development environments, reading versions from `.github/build-config.json`.
+They need only the standard library, so they run before `tools/.venv` has any packages:
 
 ```bash
-# Linux: Install all dependencies
-python3 ./tools/setup/install_dependencies --platform debian
-
-# macOS: Install all dependencies
-python3 ./tools/setup/install_dependencies --platform macos
-
-# Windows (as Admin):
-python .\tools\setup\install_dependencies --platform windows
-
-# Install Python tooling (pre-commit, test, coverage, etc.)
-python3 ./tools/setup/install_python.py precommit,test,coverage
-
-# Build GStreamer from source (optional — CMake auto-downloads pre-built SDKs)
-python3 ./tools/setup/build-gstreamer.py --platform linux --prefix /opt/gstreamer
-
-# Read build config values
-python3 ./tools/setup/read_config.py --get qt.version
+uv run --frozen --project tools python tools/setup/install_dependencies --platform debian
+uv run --frozen --project tools python tools/setup/read_config.py --get qt.version
 ```
 
-## Static Analyzers
+`install_dependencies` is a package directory; without `--platform` it detects the host.
 
-Scripts in `analyzers/` perform QGC-specific static analysis.
+| Script                                    | Platform              | Description                                                            |
+| ----------------------------------------- | --------------------- | ---------------------------------------------------------------------- |
+| `install_dependencies --platform debian`  | Linux (Debian/Ubuntu) | Build dependencies via apt                                             |
+| `install_dependencies --platform fedora`  | Linux (Fedora/RHEL)   | Build dependencies via dnf                                             |
+| `install_dependencies --platform arch`    | Linux (Arch)          | Build dependencies via pacman                                          |
+| `install_dependencies --platform macos`   | macOS                 | Build dependencies via Homebrew                                        |
+| `install_dependencies --platform windows` | Windows (as Admin)    | Installs on request: `--msvc`, `--msvc-arm64`, `--nsis`, `--vulkan`    |
+| `install_uv.py`                           | Linux, macOS          | Install the required uv release when `uv` is not on `PATH`             |
+| `install_python.py`                       | All                   | Install locked [Python tool groups](#python-environment)               |
+| `install_qt.py`                           | All                   | Install [Qt](#qt-installer)                                            |
+| `setup_vscode.py`                         | All                   | Install missing VS Code workspace files                                |
+| `read_config.py`                          | All                   | Read `.github/build-config.json`                                       |
+| `build_gstreamer.py`                      | All                   | [Build GStreamer from source](#building-gstreamer) (optional)          |
+| `build_android_openssl.py`                | Android               | Cross-compile OpenSSL; configure builds only the build type's variant  |
+| `build_clazy.py`                          | Linux                 | Build CI's pinned Clazy (`--prefix .cache/clazy`, then add its `bin/`) |
+| `install_analysis_tools.py`               | Debian 13+/Ubuntu 24+ | Install CI's analysis LLVM, clang-tidy, and Clazy                      |
+| `install_ccache.py`                       | Linux                 | Install the ccache release pinned in `build-config.json`               |
 
-### vehicle_null_check.py
+For `install_dependencies` on Linux:
 
-Detects unsafe `activeVehicle()` access patterns that could cause null pointer dereferences.
+- `--category` limits the install (`core`, `qt`, `gstreamer`, `sdl`, `audio`, `misc`). On Debian, `android`
+  adds the JDK for Gradle to `core`, and `gstreamer_build` and `gstreamer_build_android` hold what
+  `build_gstreamer.py` needs; neither is in the full set.
+- `--list` and `--print-packages` show packages without installing.
+- A local run also syncs the `build` Python group (CMake, Ninja, `just`) into `tools/.venv`.
+
+On macOS and Windows it installs no GStreamer: CMake downloads the SDK at configure time
+([details](../src/VideoManager/GStreamer/README.md#macos--windows--ios)).
+
+### Building GStreamer
+
+Only needed for a minimal, debug, or patched GStreamer. `build_gstreamer.py` builds into `--prefix`
+(default `<work-dir>/gst-<platform>-<arch>`); configure QGC with that as `-DGStreamer_ROOT_DIR`.
 
 ```bash
-# Analyze specific files
-python3 tools/analyzers/vehicle_null_check.py src/Vehicle/*.cc
+# Linux
+uv run --frozen --project tools python tools/setup/install_dependencies --platform debian --category gstreamer_build
+uv run --frozen --project tools python tools/setup/build_gstreamer.py --platform linux --work-dir ~/gst
 
-# Analyze entire directory
-python3 tools/analyzers/vehicle_null_check.py src/
-
-# JSON output for CI/editor integration
-python3 tools/analyzers/vehicle_null_check.py --json src/
-
-# Run via pre-commit
-pre-commit run vehicle-null-check --all-files
+# Android, one ABI
+uv run --frozen --project tools python tools/setup/install_dependencies --platform debian --category gstreamer_build_android
+uv run --frozen --project tools python tools/setup/build_gstreamer.py --platform android --arch x86_64 --work-dir ~/gst
 ```
 
-Detects `activeVehicle()->method()` without a prior null check and unvalidated `getParameter()`
-results; output includes fix suggestions per issue. See
-[analyzers/README.md](analyzers/README.md) for details.
+**Linux, macOS, Windows** (Meson):
 
-## Shared Utilities
+- The build is minimal: the `gstreamer.plugins` in `build-config.json`, the libraries QGC links,
+  `gst-plugin-scanner`, the command-line tools, and the `videotestsrc` and `mpegtsmux` plugins that
+  MockLink's video server and the tests need. Its FFmpeg has no GPL parts and only the codecs in
+  `FFMPEG_FEATURES` (`setup/gstreamer/config.py`).
+- Linux links the system's libraries, so VA decoders find the system's drivers.
+- macOS and Windows build dependencies into the prefix. macOS `--arch universal` (default) merges x86_64
+  and arm64.
+- Only the Linux build has been run (1.28.9, x86_64, Ubuntu 24.04); macOS and Windows have not. Its video
+  tests skip what the build omits, such as H.265 encoding (GPL `x265enc`).
 
-Common utilities in `common/` are used by multiple tools:
+**Android, iOS** ([Cerbero](https://gitlab.freedesktop.org/gstreamer/cerbero)):
 
-- `patterns.py` - QGC-specific regex patterns (Fact, FactGroup, MAVLink)
-- `file_traversal.py` - File discovery with proper filtering
-- `gh_actions.py` - GitHub API helpers (httpx with `gh` CLI fallback) for workflow runs and artifacts
+- `--arch universal` (default) builds every Android ABI, or the iOS device plus simulator. iOS needs a Mac
+  with Xcode; `--simulator` builds the simulator alone.
+- **The script replaces `--prefix`**, so it refuses one holding anything but an earlier build's SDK.
+  Sources and packages stay in `--work-dir`.
+- A build takes hours and tens of gigabytes, installs system packages with `sudo`, and runs only on Linux
+  distributions Cerbero knows (not Linux Mint 22.3, for one).
+- No Cerbero build has been run through the script, and its iOS steps are untested.
 
-See [common/README.md](common/README.md) for API documentation.
+### Qt installer
+
+`install_qt.py local` (`just qt`) installs the configured Qt version and modules for the host's desktop kit
+into `~/Qt`. It installs nothing when configure already finds that version, or when `QT_ROOT_DIR` or
+`--qt-root` selects another. To install a different kit, set `--outdir`; the default `./.qt` is not searched
+by configure:
+
+```bash
+uv run --frozen --project tools --group build python tools/setup/install_qt.py install \
+    --from-config --host linux --arch linux_gcc_64 --outdir ~/Qt
+```
+
+CI uses the `plan` and `ensure` subcommands. `--installer` or `QGC_QT_INSTALLER` picks the tool:
+
+- `qgc` (default): the standard-library package `setup/qt_installer/`. It verifies every archive against
+  download.qt.io's SHA-256 sums, whichever mirror served it. It extracts with `cmake -E tar`, taking CMake
+  from `PATH`, else from the `build` group.
+- `aqt`: aqtinstall from the locked `qt` group, the fallback.
+
+Both produce the same tree apart from install paths in patched text files (check with
+`install_qt.py compare`), except that Android on a Windows host pairs with the `msvc2022_64` host Qt under
+`qgc`; builds pass `QT_HOST_PATH` either way. Neither installs addon dependencies missing from `--modules`
+(for example `qtquick3d` needs `qtquicktimeline`); they only report them.
+
+## Python Environment
+
+Dependency groups are defined in `tools/pyproject.toml`: `scripts`, `precommit`, `test`, `qt`, `coverage`,
+`build`, `dev` (default), `lint`, `terrain`, `simulation`, `release`, and `all`.
+`install_python.py --list-groups` prints their packages.
+
+- `dev` composes the build, Qt, lint, test, release, and simulation groups. `terrain` is left out because
+  rasterio has wheels only for macOS 15+, glibc 2.28+, and Windows, and otherwise builds against GDAL.
+- Tests for release notes, terrain, and the mock vehicle skip without their groups; `just test-python`
+  includes them.
+- `tools/.python-version` names the one Python the tools run on; uv downloads it if needed, so uv is the only
+  prerequisite. A host `python3` used directly must be at least that version.
+- `[tool.uv] required-version` in `pyproject.toml` is the single uv version; older uv refuses the project
+  (`uv self update`).
+- Installs are `uv sync --frozen --inexact` from `tools/uv.lock`, so a smaller group keeps what is already
+  installed; `--replace` removes it. `--check` validates without installing.
+- CMake creates `tools/.venv` with the `scripts` group when missing and repairs one that fails `--check`
+  (`QGC_AUTO_PYTHON_VENV`).
+- For an image-owned environment, set `QGC_TOOLS_PROJECT` (directory with `pyproject.toml` and `uv.lock`)
+  and `QGC_PYTHON_ENV`. Docker uses `/opt/qgc-tools`, `/opt/qgc-venv`, and uv's Python in
+  `/opt/qgc-python` (`UV_PYTHON_INSTALL_DIR`) so the non-root build user can run it.
+
+[`common/`](common/README.md) holds low-level utilities and [`qgc_tools/`](qgc_tools/README.md) shared
+repository policy. Entry points are `tools/*.py` and the scripts in `setup/`, `ci/`, and `deploy/`.
+Import-linter enforces the layering: `ci` is on top, and `setup`, `analyzers`, `generators`, `terrain`, and
+`translations` must not import each other.
+
+## Python Script Conventions
+
+New and edited scripts follow one shape:
+
+- **Entry:** scripts in subdirectories insert `tools/` into `sys.path`, then `import _bootstrap as _bootstrap`
+  ([Bootstrapping Imports](common/README.md#bootstrapping-imports)). Library modules leave `sys.path` alone.
+- **Main:** define `main(argv: list[str] | None = None) -> int` and end with `raise SystemExit(main())`, so
+  tests can call `main([...])`.
+- **Output:** `common.logging` locally; in CI, `common.gh_actions` for annotations, step outputs, and
+  summaries. Build job-summary sections with `common.markdown.summary_section` and `common.format`.
+- **Subprocesses and network:** `common.proc` (including `require_tools` and `wait_until`), `common.net`,
+  and `common.gh_actions.gh()` for GitHub.
+- **Files:** `common.paths` (`REPO_ROOT`, `TOOLS_DIR`) rather than `parents[N]`, and `common.io` for JSON.
 
 ## Debugging Tools
 
-### debuggers/gdb-pretty-printers/
-
-GDB pretty printers for Qt 6 types. Makes debugging Qt containers and strings readable.
+### debuggers/profile.py
 
 ```bash
-# In GDB:
-source tools/debuggers/gdb-pretty-printers/qt6.py
-
-# Then:
-(gdb) print myQString
-$1 = "Hello, World!"
+python tools/debuggers/profile.py                 # CPU profile with perf
+python tools/debuggers/profile.py --memcheck      # Or --callgrind, --massif (valgrind), --heaptrack
+python tools/debuggers/profile.py --sanitize      # ASan/UBSan build in build/sanitize/, then run
+python tools/debuggers/profile.py --config Debug -- --logging:full   # Pass application arguments
 ```
 
-See [debuggers/gdb-pretty-printers/README.md](debuggers/gdb-pretty-printers/README.md) for setup
-instructions.
+### debuggers/android_mem_capture.py
 
-### debuggers/qt6.natvis
-
-Visual Studio debugger visualizers for Qt6 types. Automatically loaded by VS when debugging.
-
-## Simulation Tools
-
-Vehicle simulators for testing QGC without hardware.
-
-### Mock Vehicle (Lightweight)
+Samples an Android app's memory over adb into a CSV, for soak tests and before/after comparisons. It follows
+process restarts; Enter drops a phase marker (POSIX terminals only).
 
 ```bash
-pip install pymavlink
-./tools/simulation/mock_vehicle.py              # QGC connects to UDP 14550
-./tools/simulation/mock_vehicle.py --tcp --port 5760  # TCP mode
+python tools/debuggers/android_mem_capture.py --label soak --duration 30m    # Without --duration, until Ctrl+C
+python tools/debuggers/android_mem_capture.py --compare run-a.csv run-b.csv  # Start/peak/end and trend
 ```
 
-### ArduCopter SITL (Full Simulation)
+### Debugger formatters and suppressions
 
-```bash
-./tools/simulation/run-arducopter-sitl.sh       # Connect to tcp://localhost:5760
-./tools/simulation/run-arducopter-sitl.sh --with-latency  # Simulate network lag
-```
+- [`debuggers/gdb-pretty-printers/`](debuggers/gdb-pretty-printers/README.md): GDB printers for Qt 6 types.
+- `debuggers/qt6.natvis`: Visual Studio visualizers for Qt 6 types. Add it to your project's Natvis files,
+  or name it in `visualizerFile` of a VS Code `cppvsdbg` launch configuration.
+- `debuggers/valgrind.supp`: Valgrind suppressions for `profile.py` and CTest memcheck.
 
-See [simulation/README.md](simulation/README.md) for details.
+## Other Tool Areas
 
-## Translation Tools
-
-Scripts in `translations/` manage internationalization.
-
-| Script                | Description                                                              |
-| --------------------- | ------------------------------------------------------------------------ |
-| `qgc_lupdate.py`      | Update Qt translation files (runs lupdate + JSON extractor + pseudo-loc) |
-| `qgc_lupdate_json.py` | Extract translatable strings from JSON files                             |
-
-```bash
-# From repository root:
-python3 tools/translations/qgc_lupdate.py
-
-# Or run JSON extractor directly:
-python3 tools/translations/qgc_lupdate_json.py
-```
-
-See [translations/README.md](translations/README.md) for Crowdin integration.
-
-## Code Quality Tools
-
-### ccache.conf
-
-Configuration for [ccache](https://ccache.dev/) to speed up rebuilds. CMake automatically uses
-this when ccache is available.
-
-```bash
-# Manual use:
-export CCACHE_CONFIGPATH=/path/to/qgroundcontrol/tools/configs/ccache.conf
-```
-
-### coding-style/
-
-Example files demonstrating QGC coding conventions:
-
-- `CodingStyle.h` - Header file conventions
-- `CodingStyle.cc` - Implementation file conventions
-- `CodingStyle.qml` - QML file conventions
-
-See [CODING_STYLE.md](../CODING_STYLE.md) for the full style guide.
+| Area | Contents |
+| --- | --- |
+| [ci/](ci/README.md) | GitHub Actions entry points; tests in `tests/ci/`. See also the [CI overview](../.github/ci-overview.md) |
+| [analyzers/](analyzers/README.md) | `analyze.py` backends and the `activeVehicle()` null-check and `QT_TRANSLATE_NOOP` checks |
+| [simulation/](simulation/README.md) | Mock vehicle, ArduPilot and PX4 SITL helpers, mock NTRIP caster, virtual RC transmitter |
+| [translations/](translations/README.md) | `lupdate`, JSON string extraction, pseudo-localization, placeholder check |
+| [terrain/](terrain/README.md) | `terrain_tiles.py`: elevation tiles for GeoMap (needs the `terrain` group) |
+| [generators/config_qml/](generators/config_qml/README.md), [settings_qml/](generators/settings_qml/README.md) | JSON schemas for QML pages CMake generates |
+| [coding-style/](coding-style/README.md) | Worked examples of [CODING_STYLE.md](../CODING_STYLE.md) |
 
 ## VS Code Integration
 
-The repository includes VS Code configuration in `.vscode/`:
-
-- **settings.json** - Editor settings, CMake integration
-- **extensions.json** - Recommended extensions
-- **tasks.json** - Build, test, format tasks
-- **launch.json** - Debug configurations
-
-Open the repository in VS Code and install recommended extensions for the best experience.
+`just vscode` copies the tracked `.vscode/*.default.json` templates (settings, tasks, launch) to any missing
+local files without overwriting. Install the recommended extensions from `.vscode/extensions.json`.
 
 ## Centralized Configuration
 
-Version numbers and build settings are centralized in `.github/build-config.json`:
+Versions and build settings live in `.github/build-config.json`, read by scripts and CMake so local builds
+and CI match. [`build-config.schema.json`](../.github/build-config.schema.json) defines every key.
 
-```json
-{
-  "qt": { "version": "6.11.1", "modules": "qtgraphs qtlocation ..." },
-  "gstreamer": { "version": { "default": "1.28.4", ... }, ... },
-  "android": { "platform": "36", "ndk_full_version": "27.2.12479018", "java_version": "21", ... },
-  "apple": { "xcode_version": "16.x", "macos_deployment_target": "13.0", ... },
-  "build": { "cmake_minimum_version": "3.25", "platform_workflows": "Linux,Windows,MacOS,Android" }
-}
-```
-
-Related settings are grouped into objects (`qt`, `android`, `apple`, `build`,
-`gstreamer`). Read a value with the dotted path, e.g.
-`read_config.py --get qt.version` or `--get android.ndk_full_version`. Exported
-env vars / CI outputs derive from the path (`android.ndk_full_version` →
-`ANDROID_NDK_FULL_VERSION` / `android_ndk_full_version`).
-
-Scripts read from this file to ensure consistent versions across local development and CI.
+- Read a value by dotted path: `read_config.py --get qt.version`, or
+  `common.build_config.get_build_config_value()` in Python.
+- CI uses `read_config.py --github-output <path>...`; names derive from the path (`android.ndk_full_version`
+  → env `ANDROID_NDK_FULL_VERSION`, output `android_ndk_full_version`).
+- Run `just validate-configs` after changing build versions, schemas, or link exceptions.
+- Link exceptions in `configs/lychee.toml` are exact URLs with a review deadline. Docs builds check English
+  internal links without exceptions; the all-locale build allows a fixed list in
+  `docs/.vitepress/config.mjs`.
+- `configs/ccache.conf` is used by CMake unless `CCACHE_CONFIGPATH` is set; export that variable to use it
+  outside a build.
+- Pin updates: [dependency notes](../.github/ci-notes/dependencies.md) and
+  [CI overview](../.github/ci-overview.md#bump-a-pinned-tool).

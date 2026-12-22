@@ -1,20 +1,15 @@
 # GDB Pretty Printers for Qt 6
 
-This directory contains GDB pretty printers for displaying Qt types in a human-readable format.
+Displays Qt types readably in GDB: `QString`, `QByteArray`, `QList`, `QVector`, `QMap`, `QHash`, `QPoint(F)`,
+`QSize(F)`, `QRect(F)`, `QVariant`, `QUrl`, and `QSharedPointer`.
 
-## Setup
-
-### Quick Setup (per session)
-
-In GDB:
+For one session:
 
 ```gdb
 source /path/to/qgroundcontrol/tools/debuggers/gdb-pretty-printers/qt6.py
 ```
 
-### Permanent Setup
-
-Add to your `~/.gdbinit`:
+Permanently, add to `~/.gdbinit`:
 
 ```gdb
 python
@@ -25,43 +20,9 @@ register_qt_printers(None)
 end
 ```
 
-### VS Code Setup
-
-The `.vscode/launch.json` in this repository is already configured to load these printers automatically.
-
-## Supported Types
-
-- **Strings**: QString, QByteArray
-- **Containers**: QList, QVector, QMap, QHash
-- **Geometry**: QPoint, QPointF, QSize, QSizeF, QRect, QRectF
-- **Other**: QVariant, QUrl, QSharedPointer
-
-## Example Output
-
-```text
-(gdb) print myString
-$1 = "Hello, World!"
-
-(gdb) print myList
-$2 = QList<int> (size=3)
-  [0] = 1
-  [1] = 2
-  [2] = 3
-
-(gdb) print myPoint
-$3 = (100, 200)
-
-(gdb) print myRect
-$4 = [(0, 0) 800x600]
-```
-
-## LLDB Support
-
-For LLDB (macOS), Qt provides built-in formatters. You can also use:
-
-```bash
-# In ~/.lldbinit
-command script import /path/to/qt6/plugins/lldb/qt6lldb.py
-```
-
-Or check if your Qt installation includes LLDB formatters in `$QT_ROOT/plugins/lldb/`.
+- VS Code: the launch template (`.vscode/launch.default.json`) only enables GDB's built-in pretty-printing,
+  so use the `~/.gdbinit` setup.
+- `QMap` prints through GDB's libstdc++ `std::map` printer. `QVariant` shows only the type name without debug
+  info for the stored type; `QUrl` needs QtCore debug symbols.
+- LLDB is not supported here. Qt Creator ships its own helpers
+  (`share/qtcreator/debugger/lldbbridge.py`).

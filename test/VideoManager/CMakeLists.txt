@@ -2,12 +2,82 @@
 # VideoManager Tests
 # ============================================================================
 
-add_subdirectory(GStreamer)
-
-target_sources(${CMAKE_PROJECT_NAME}
+target_sources(
+    QGCUnitTests
     PRIVATE
-        VideoManagerInitTest.cc
-        VideoManagerInitTest.h
+        QtMultimediaPrivateApiCheck.cc
+        QtMultimedia/QtMultimediaReceiverTestSupport.h
+        VideoManagerTestBase.cc
+        VideoManagerTestBase.h
+        VideoTestHelpers.h
 )
 
-add_qgc_test(VideoManagerInitTest LABELS Unit)
+target_include_directories(QGCUnitTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+
+add_qgc_test_suites(
+    Receiver/KeyframeIntervalMeterTest
+    Receiver/RecordingPlanTest
+    QtMultimedia/SharedVideoFrameTest
+    Receiver/StreamSupervisorTest
+    Receiver/StreamWatchdogTest
+    UVC/UVCCameraControllerTest
+    UVC/UVCDevicesTest
+    VideoManagerInitTest
+    VideoManagerTest
+    Recording/VideoRecordingServiceTest
+    Receiver/VideoScreenshotTest
+    LABELS Unit
+)
+add_qgc_test_suites(
+    QtMultimedia/QtMultimediaVideoReceiverTest
+    QtMultimedia/QtVideoRecorderTest
+    Qml/VideoQmlTest
+    LABELS Integration
+)
+add_qgc_test_suites(
+    Recording/SubtitleWriterTest
+    VideoManagerVehicleTest
+    LABELS Integration Vehicle
+)
+# Reads back what Qt Quick draws, and its software backend draws no video. On Linux the offscreen platform has OpenGL
+# through GLX (Mesa llvmpipe, see cmake/QGCTest.cmake), which Qt Quick takes only when asked for "rhi": the platform
+# tells Qt not to try otherwise. Elsewhere the test skips.
+set(_video_render_env_mod "")
+if(LINUX)
+    set(_video_render_env_mod ENV_MODIFICATION "QT_QUICK_BACKEND=set:rhi" "QSG_RHI_BACKEND=set:opengl")
+endif()
+add_qgc_test_suites(Qml/VideoStreamOutputRenderTest LABELS Integration NoSanitizer ${_video_render_env_mod})
+add_qgc_test_suites(
+    Streams/VideoStreamResolverTest
+    Receiver/VideoStreamStatsMeterTest
+    Receiver/VideoStreamUriTest
+    LABELS Unit
+)
+add_qgc_test_suites(Telemetry/VideoTelemetryOverlayTest LABELS Integration Vehicle)
+
+# Without GStreamer its tests aren't built, nor those of a receiver playing a stream: GStreamer sends the stream,
+# whichever backend the receiver is.
+if(QGC_ENABLE_GST_VIDEOSTREAMING)
+    add_subdirectory(GStreamer)
+    add_qgc_test_suites(QtMultimedia/QtMultimediaVideoReceiverStreamTest LABELS Integration)
+    add_qgc_test_suites(Receiver/VideoReceiverContractTest LABELS Integration SHARDS 3)
+endif()
+
+# The experimental FFmpeg receiver's streams are sent by GStreamer too.
+get_property(_qgc_ffmpeg_video_built GLOBAL PROPERTY QGC_FFMPEG_VIDEO_BUILT)
+if(_qgc_ffmpeg_video_built AND QGC_ENABLE_GST_VIDEOSTREAMING)
+    target_link_libraries(
+        QGCUnitTests
+        PRIVATE
+            FFmpeg::avformat
+            FFmpeg::avcodec
+            FFmpeg::avutil
+    )
+    # Its leak check keeps FFmpeg's allocations in: the receiver's, and the test's own, are among them.
+    set(_ffmpeg_receiver_env_mod "")
+    if(QGC_ENABLE_ASAN)
+        set(_ffmpeg_receiver_env_mod ENV_MODIFICATION "LSAN_OPTIONS=set:suppressions=${CMAKE_BINARY_DIR}/asan_suppressions_own_ffmpeg.txt")
+    endif()
+    add_qgc_test_suites(FFmpeg/FFmpegVideoReceiverStreamTest LABELS Integration SHARDS 3 ${_ffmpeg_receiver_env_mod})
+    add_qgc_test_suites(FFmpeg/VideoReceiverDelayTest LABELS Integration Slow)
+endif()

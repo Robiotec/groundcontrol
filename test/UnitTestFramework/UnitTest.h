@@ -30,10 +30,9 @@ enum class TestLabel
     Utilities = 1 << 5,       ///< Utility class tests
     Slow = 1 << 6,            ///< Tests that take >5 seconds
     Network = 1 << 7,         ///< Tests requiring network access
-    Serial = 1 << 8,          ///< Tests that must run serially (not parallel)
-    Joystick = 1 << 9,        ///< Joystick/controller tests
-    AnalyzeView = 1 << 10,    ///< Log analysis and geo-tagging tests
-    Terrain = 1 << 11,        ///< Terrain query and tile tests
+    Joystick = 1 << 8,        ///< Joystick/controller tests
+    AnalyzeView = 1 << 9,     ///< Log analysis and geo-tagging tests
+    Terrain = 1 << 10,        ///< Terrain query and tile tests
 };
 Q_DECLARE_FLAGS(TestLabels, TestLabel)
 Q_DECLARE_OPERATORS_FOR_FLAGS(TestLabels)
@@ -65,28 +64,30 @@ QString labelsToString(TestLabels labels);
 /// Returns a list of available label names for display
 QStringList availableLabelNames();
 
+/// Selects every count-th test function of a test class, starting at the 1-based index, so one
+/// class can be split across processes. A count of 0 selects all test functions.
+struct TestShard
+{
+    uint index = 0;
+    uint count = 0;
+};
+
 // ============================================================================
 // Test Registration Macros
 // ============================================================================
 
 /// Register a test class with labels
 /// Usage: UT_REGISTER_TEST(MyTest, TestLabel::Unit, TestLabel::MissionManager)
-#define UT_REGISTER_TEST(className, ...) \
-    static UnitTestWrapper<className> s_##className##_registration(#className, false, {__VA_ARGS__});
+#define UT_REGISTER_TEST(className, ...) static UnitTestWrapper<className> s_##className##_registration(#className, false, {__VA_ARGS__});
 
 /// Register a standalone test (only runs when explicitly requested)
-#define UT_REGISTER_TEST_STANDALONE(className, ...) \
-    static UnitTestWrapper<className> s_##className##_registration(#className, true, {__VA_ARGS__});
+#define UT_REGISTER_TEST_STANDALONE(className, ...) static UnitTestWrapper<className> s_##className##_registration(#className, true, {__VA_ARGS__});
 
-/// Register a pure-logic test that needs no QGCApplication (no QML engine, no vehicle,
-/// no plugin scan). Such a test opts in to the lightweight harness: when the test binary
-/// is launched in lightweight mode it runs against a bare QCoreApplication, skipping the
-/// expensive full-app startup. In the default (full-app) run it behaves like any other
-/// non-standalone test, so this macro is always safe to use.
+/// Register a test that needs only QCoreApplication, without QML, vehicles or the settings toolbox.
+/// Explicitly named suites use that harness when all opt in, unless --onscreen is requested.
 /// Usage: UT_REGISTER_TEST_LIGHTWEIGHT(MyPureLogicTest, TestLabel::Unit, TestLabel::Utilities)
 #define UT_REGISTER_TEST_LIGHTWEIGHT(className, ...) \
-    static UnitTestWrapper<className> s_##className##_registration( \
-        UnitTestWrapper<className>::Lightweight, #className, false, {__VA_ARGS__});
+    static UnitTestWrapper<className> s_##className##_registration(UnitTestWrapper<className>::Lightweight, #className, false, {__VA_ARGS__});
 
 // ============================================================================
 // Test Assertion Macros
@@ -94,10 +95,22 @@ QStringList availableLabelNames();
 
 // Coordinate helpers live in UnitTestCoords.h.
 
+/// Run a helper that verifies internally, then return if the test has failed. QVERIFY and QCOMPARE return only
+/// from the function they are in, so a caller which would otherwise go on needs this. Leave the argument out to
+/// check for failures in the statements before it.
+/// Usage: QVERIFY_NO_FAILURE(_openPage(name));
+#define QVERIFY_NO_FAILURE(...)           \
+    do {                                  \
+        __VA_ARGS__;                      \
+        if (QTest::currentTestFailed()) { \
+            return;                       \
+        }                                 \
+    } while (false)
+
 /// Wait for a signal with timeout, with better error message
 /// @param spy QSignalSpy to wait on
 /// @param timeoutMs Timeout in milliseconds
-#define QVERIFY_SIGNAL_WAIT(spy, timeoutMs) \
+#define QVERIFY_SIGNAL_WAIT(spy, timeoutMs)                                     \
     QVERIFY2(UnitTest::waitForSignal((spy), (timeoutMs), QStringLiteral(#spy)), \
              qPrintable(QString("Timeout waiting for signal after %1ms: %2").arg(timeoutMs).arg(QStringLiteral(#spy))))
 
@@ -105,19 +118,15 @@ QStringList availableLabelNames();
 /// @param spy QSignalSpy to monitor
 /// @param timeoutMs Timeout in milliseconds
 #define QVERIFY_NO_SIGNAL_WAIT(spy, timeoutMs) \
-    QVERIFY2(UnitTest::waitForNoSignal((spy), (timeoutMs), QStringLiteral(#spy)), \
-             qPrintable(QString("Unexpected signal within %1ms: %2").arg(timeoutMs).arg(QStringLiteral(#spy))))
+    QVERIFY2(UnitTest::waitForNoSignal((spy), (timeoutMs), QStringLiteral(#spy)), qPrintable(QString("Unexpected signal within %1ms: %2").arg(timeoutMs).arg(QStringLiteral(#spy))))
 
 /// Wait for a signal count with timeout, with better error message
 /// @param spy QSignalSpy to check
 /// @param expectedCount Minimum signal count expected
 /// @param timeoutMs Timeout in milliseconds
-#define QVERIFY_SIGNAL_COUNT_WAIT(spy, expectedCount, timeoutMs) \
+#define QVERIFY_SIGNAL_COUNT_WAIT(spy, expectedCount, timeoutMs)                                      \
     QVERIFY2(UnitTest::waitForSignalCount((spy), (expectedCount), (timeoutMs), QStringLiteral(#spy)), \
-             qPrintable(QString("Timeout waiting for signal count %1 after %2ms: %3") \
-                            .arg(expectedCount) \
-                            .arg(timeoutMs) \
-                            .arg(QStringLiteral(#spy))))
+             qPrintable(QString("Timeout waiting for signal count %1 after %2ms: %3").arg(expectedCount).arg(timeoutMs).arg(QStringLiteral(#spy))))
 
 /// Wait for a condition with timeout.
 /// Prefer QTRY_VERIFY_WITH_TIMEOUT for new code — it is the idiomatic Qt 6 equivalent.
@@ -129,14 +138,7 @@ QStringList availableLabelNames();
 /// Wrapper around QTRY_COMPARE_WITH_TIMEOUT for consistency with QVERIFY_TRUE_WAIT.
 #define QCOMPARE_TRUE_WAIT(actual, expected, timeoutMs) QTRY_COMPARE_WITH_TIMEOUT(actual, expected, timeoutMs)
 
-/// Compare floating point values with configurable epsilon
-#define QCOMPARE_FUZZY(actual, expected, epsilon)                                             \
-    QVERIFY2(qAbs((actual) - (expected)) <= (epsilon),                                        \
-             qPrintable(QString("Values differ: actual=%1, expected=%2, diff=%3, epsilon=%4") \
-                            .arg(actual)                                                      \
-                            .arg(expected)                                                    \
-                            .arg(qAbs((actual) - (expected)))                                 \
-                            .arg(epsilon)))
+#include "UnitTestMath.h"
 
 /// Declare a parameterized test function pair
 /// Creates both the test slot and its _data() companion
@@ -181,9 +183,18 @@ inline std::chrono::milliseconds longDuration()
 
 /// @name Legacy int-millisecond accessors (prefer the chrono versions above)
 /// @{
-inline int shortMs() { return static_cast<int>(shortDuration().count()); }
-inline int mediumMs() { return static_cast<int>(mediumDuration().count()); }
-inline int longMs() { return static_cast<int>(longDuration().count()); }
+inline int shortMs()
+{
+    return static_cast<int>(shortDuration().count());
+}
+inline int mediumMs()
+{
+    return static_cast<int>(mediumDuration().count());
+}
+inline int longMs()
+{
+    return static_cast<int>(longDuration().count());
+}
 /// @}
 
 /// Iteration count for stress tests.
@@ -197,6 +208,7 @@ inline int stressIterations(int localDefault, int ciDefault)
     }
     return isCI() ? ciDefault : localDefault;
 }
+
 }  // namespace TestTimeout
 
 // ============================================================================
@@ -212,31 +224,8 @@ class Vehicle;
 class VehicleComponent;
 
 // ============================================================================
-// Test Context - Improved failure diagnostics
+// Test Debug Output
 // ============================================================================
-
-/// RAII helper to add context to test failure messages
-/// Usage: TEST_CONTEXT("Loading mission file: " + filename);
-class TestContext
-{
-    Q_DISABLE_COPY_MOVE(TestContext)
-
-public:
-    explicit TestContext(const QString& context);
-    ~TestContext();
-
-    static QString current();
-    static void push(const QString& context);
-    static void pop();
-
-private:
-    static QStringList& stack();
-};
-
-/// Macro for easy context creation
-#define _TEST_CONTEXT_CONCAT_(prefix, line) prefix##line
-#define _TEST_CONTEXT_CONCAT(prefix, line) _TEST_CONTEXT_CONCAT_(prefix, line)
-#define TEST_CONTEXT(msg) TestContext _TEST_CONTEXT_CONCAT(_testContext, __LINE__)(msg)
 
 /// Print additional debug info (only shown on failure or in verbose mode)
 #define TEST_DEBUG(msg) TestDebug::log(msg)
@@ -283,9 +272,16 @@ public:
     /// @param singleTest If non-empty, only run the test with this name
     /// @param outputFile Optional output file path for JUnit XML results
     /// @param labelFilter If set, only run tests with matching labels
+    /// @param shard If set, only run this shard of each test's functions
     /// @return Number of test failures (0 = all passed)
-    static int run(QStringView singleTest, const QString& outputFile = QString(),
-                   TestLabels labelFilter = TestLabels());
+    static int run(QStringView singleTest, const QString& outputFile = QString(), TestLabels labelFilter = TestLabels(), TestShard shard = {});
+
+    /// Returns the functions QTest would run for @a test, in declaration order, limited to @a shard when set
+    static QStringList testFunctionNames(const QObject* test, TestShard shard = {});
+
+    /// Returns the JUnit XML path for one test class: @a outputFile with the class name, and the shard
+    /// index when sharded, inserted before ".xml" so classes and parallel shards never share a file
+    static QString testOutputFileName(const QString& outputFile, const QString& testName, TestShard shard = {});
 
     /// Sets the output file for JUnit XML test results
     static void setOutputFile(const QString& outputFile);
@@ -299,9 +295,7 @@ public:
     /// Returns total number of registered tests
     static int testCount();
 
-    /// Returns names of registered tests that opted in to the lightweight harness
-    /// (UT_REGISTER_TEST_LIGHTWEIGHT), optionally filtered by label. Used by the
-    /// lightweight entry point to select the bare-QCoreApplication subset.
+    /// Registered lightweight tests, optionally filtered by label.
     static QStringList registeredLightweightTests(TestLabels labelFilter = TestLabels());
 
     /// True if @a testName was registered as lightweight.
@@ -320,42 +314,31 @@ public:
     static bool waitForNoSignal(QSignalSpy& spy, std::chrono::milliseconds timeout, QStringView signalName = {});
 
     /// Wait until a signal spy reaches at least expectedCount emissions.
-    static bool waitForSignalCount(QSignalSpy& spy, int expectedCount, std::chrono::milliseconds timeout,
-                                   QStringView signalName = {});
+    static bool waitForSignalCount(QSignalSpy& spy, int expectedCount, std::chrono::milliseconds timeout, QStringView signalName = {});
 
     /// Wait for a condition with standardized timeout diagnostics.
-    static bool waitForCondition(const std::function<bool()>& condition, std::chrono::milliseconds timeout,
-                                 QStringView conditionName = {});
+    static bool waitForCondition(const std::function<bool()>& condition, std::chrono::milliseconds timeout, QStringView conditionName = {});
 
     /// Waits for a QObject to be deleted (QPointer becomes null) while draining deferred deletes.
-    static bool waitForDeleted(const QPointer<QObject>& objectPtr, std::chrono::milliseconds timeout,
-                               QStringView objectName = {});
+    static bool waitForDeleted(const QPointer<QObject>& objectPtr, std::chrono::milliseconds timeout, QStringView objectName = {});
 
     /// @name int millisecond overloads
     /// @{
-    static bool waitForSignal(QSignalSpy& spy, int timeoutMs, QStringView signalName = {})
-    {
-        return waitForSignal(spy, std::chrono::milliseconds(timeoutMs), signalName);
-    }
+    static bool waitForSignal(QSignalSpy& spy, int timeoutMs, QStringView signalName = {}) { return waitForSignal(spy, std::chrono::milliseconds(timeoutMs), signalName); }
 
-    static bool waitForNoSignal(QSignalSpy& spy, int timeoutMs, QStringView signalName = {})
-    {
-        return waitForNoSignal(spy, std::chrono::milliseconds(timeoutMs), signalName);
-    }
+    static bool waitForNoSignal(QSignalSpy& spy, int timeoutMs, QStringView signalName = {}) { return waitForNoSignal(spy, std::chrono::milliseconds(timeoutMs), signalName); }
 
     static bool waitForSignalCount(QSignalSpy& spy, int expectedCount, int timeoutMs, QStringView signalName = {})
     {
         return waitForSignalCount(spy, expectedCount, std::chrono::milliseconds(timeoutMs), signalName);
     }
 
-    static bool waitForCondition(const std::function<bool()>& condition, int timeoutMs,
-                                 QStringView conditionName = {})
+    static bool waitForCondition(const std::function<bool()>& condition, int timeoutMs, QStringView conditionName = {})
     {
         return waitForCondition(condition, std::chrono::milliseconds(timeoutMs), conditionName);
     }
 
-    static bool waitForDeleted(const QPointer<QObject>& objectPtr, int timeoutMs,
-                               QStringView objectName = {})
+    static bool waitForDeleted(const QPointer<QObject>& objectPtr, int timeoutMs, QStringView objectName = {})
     {
         return waitForDeleted(objectPtr, std::chrono::milliseconds(timeoutMs), objectName);
     }
@@ -368,54 +351,30 @@ public:
 
     /// Find a vehicle setup component (e.g. "Frame", "Sensors", "Radio") by display name.
     /// Returns nullptr if not found.
-    static VehicleComponent *findVehicleComponent(Vehicle *vehicle, const QString &name);
+    static VehicleComponent* findVehicleComponent(Vehicle* vehicle, const QString& name);
 
     // ========================================================================
     // Test Properties
     // ========================================================================
 
-    bool standalone() const
-    {
-        return _standalone;
-    }
+    bool standalone() const { return _standalone; }
 
-    void setStandalone(bool standalone)
-    {
-        _standalone = standalone;
-    }
+    void setStandalone(bool standalone) { _standalone = standalone; }
 
     /// True if this test opted in to the lightweight (bare QCoreApplication) harness.
     /// Pure-logic tests set this via UT_REGISTER_TEST_LIGHTWEIGHT; it has no effect on
     /// the default full-QGCApplication run, where lightweight tests run like any other.
-    bool lightweight() const
-    {
-        return _lightweight;
-    }
+    bool lightweight() const { return _lightweight; }
 
-    void setLightweight(bool lightweight)
-    {
-        _lightweight = lightweight;
-    }
+    void setLightweight(bool lightweight) { _lightweight = lightweight; }
 
-    TestLabels labels() const
-    {
-        return _labels;
-    }
+    TestLabels labels() const { return _labels; }
 
-    void setLabels(TestLabels labels)
-    {
-        _labels = labels;
-    }
+    void setLabels(TestLabels labels) { _labels = labels; }
 
-    bool hasLabel(TestLabel label) const
-    {
-        return _labels.testFlag(label);
-    }
+    bool hasLabel(TestLabel label) const { return _labels.testFlag(label); }
 
-    bool hasAnyLabel(TestLabels labels) const
-    {
-        return (_labels & labels) != TestLabels();
-    }
+    bool hasAnyLabel(TestLabels labels) const { return (_labels & labels) != TestLabels(); }
 
     /// Adds a unit test to the list. Should only be called by UnitTestWrapper.
     static void _addTest(UnitTest* test);
@@ -427,18 +386,6 @@ public:
     /// Compares two files byte-by-byte
     /// @return true if files are identical, false otherwise
     static bool fileCompare(const QString& file1, const QString& file2);
-
-    /// Compares file content against expected string
-    /// @return true if file content matches expected string
-    static bool fileContentsEqual(const QString& filePath, const QString& expectedContent);
-
-    /// Compares file content against expected bytes
-    /// @return true if file content matches expected bytes
-    static bool fileContentsEqual(const QString& filePath, const QByteArray& expectedContent);
-
-    /// Returns the path to test resource files
-    /// @param relativePath Path relative to test/resources directory
-    static QString testResourcePath(const QString& relativePath = QString());
 
 protected slots:
     /// Called once before any test functions run (per test class)
@@ -454,6 +401,13 @@ protected slots:
     virtual void cleanup();
 
 protected:
+    /// True when an ArduPilot firmware plugin factory is registered. Single-firmware
+    /// builds (e.g. custom) don't register one; APM-specific tests should QSKIP.
+    static bool apmFirmwareSupported();
+
+    /// True when a Betaflight firmware plugin factory is registered.
+    static bool betaflightFirmwareSupported();
+
     /// Emits a one-time failure context dump for the currently running test function.
     void dumpFailureContextIfTestFailed(QStringView reason = {});
 
@@ -472,7 +426,7 @@ protected:
     /// - Multiple pending expectations are allowed (FIFO verification order).
     /// - If verifyExpectedLogMessage() is never called, cleanup() fails.
     /// - After verifyExpectedLogMessage(), that expectation is consumed.
-    void expectLogMessage(const char *category, QtMsgType type, const QRegularExpression &pattern);
+    void expectLogMessage(const char* category, QtMsgType type, const QRegularExpression& pattern);
 
     /// Verify and consume the next pending expectLogMessage() expectation.
     /// Fails the test if no matching message was captured after expectLogMessage().
@@ -481,7 +435,7 @@ protected:
     /// Declare that a showAppMessage() call matching @a messagePattern is required.
     /// Call verifyExpectedLogMessage() after the code that should emit it.
     /// Convenience wrapper over expectLogMessage for the QGCAppMessageLog category.
-    void expectAppMessage(const QRegularExpression &messagePattern);
+    void expectAppMessage(const QRegularExpression& messagePattern);
 
     /// Permanently suppress all log messages matching @a pattern at level @a type
     /// in the given @a category for the duration of the test.
@@ -496,7 +450,7 @@ protected:
     /// Prefer expectLogMessage(...) + verifyExpectedLogMessage() at specific
     /// points in the test whenever the log is part of the behavior under test.
     /// That pairing provides a stronger assertion and avoids masking regressions.
-    void ignoreLogMessage(const char *category, QtMsgType type, const QRegularExpression &pattern);
+    void ignoreLogMessage(const char* category, QtMsgType type, const QRegularExpression& pattern);
 
 private:
     void _resetTestState();
@@ -529,23 +483,21 @@ class UnitTestWrapper
 {
 public:
     /// Tag type selecting the lightweight (bare QCoreApplication) registration overload.
-    struct LightweightTag {};
+    struct LightweightTag
+    {
+    };
     static constexpr LightweightTag Lightweight{};
 
     UnitTestWrapper(const QString& name, bool standalone, std::initializer_list<TestLabel> labels = {})
         : UnitTestWrapper(name, standalone, /*lightweight=*/false, labels)
-    {
-    }
+    {}
 
-    UnitTestWrapper(LightweightTag, const QString& name, bool standalone,
-                    std::initializer_list<TestLabel> labels = {})
+    UnitTestWrapper(LightweightTag, const QString& name, bool standalone, std::initializer_list<TestLabel> labels = {})
         : UnitTestWrapper(name, standalone, /*lightweight=*/true, labels)
-    {
-    }
+    {}
 
 private:
-    UnitTestWrapper(const QString& name, bool standalone, bool lightweight,
-                    std::initializer_list<TestLabel> labels)
+    UnitTestWrapper(const QString& name, bool standalone, bool lightweight, std::initializer_list<TestLabel> labels)
     {
         _unitTest = std::make_unique<T>();
         _unitTest->setObjectName(name);

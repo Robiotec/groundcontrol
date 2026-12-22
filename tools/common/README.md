@@ -1,79 +1,61 @@
-# QGC Tools Common Library
+# QGC Shared Tooling
 
-Shared utilities used by QGC developer tools.
+Small, dependency-light helpers for developer and CI scripts. Import from the defining module;
+`common/__init__.py` re-exports nothing, which keeps each script's runtime dependencies visible.
 
-## Modules
+## Module Index
 
-### patterns.py
+| Module | Purpose |
+| ------ | ------- |
+| `analysis_diagnostics.py` | analyze.py's `*-diagnostics.json` reports: merging shards, changed lines, bug-class findings |
+| `aws.py` | Allowlisted public S3 object checks and uploads |
+| `build_config.py` | `.github/build-config.json` lookup, validation, and CI export |
+| `cmake.py` | CMake cache variable parsing |
+| `coverage_summary.py` | Coverage metrics from a gcovr JSON summary |
+| `file_traversal.py` | Repository-root discovery and filtered C++ file traversal |
+| `format.py` | Human-readable sizes, deltas, counts, durations, percentages, and clipped names |
+| `gh_actions.py` | GitHub CLI and API calls, artifact downloads, annotations, step outputs and summaries, CI detection |
+| `git.py` | Git commands, default branch, diff bases, and changed line ranges |
+| `gstreamer.py` | GStreamer SDK package and mirror URLs and pinned checksums |
+| `io.py` | JSON/TOML I/O, checksums, atomic writes, and safe archive extraction |
+| `junit.py` | CTest JUnit XML parsing |
+| `logging.py` | Color-aware terminal logging |
+| `markdown.py` | GitHub Markdown tables, blocks, untrusted-text escaping, and `summary_section` |
+| `net.py` | Atomic downloads with optional SHA-256, retrying only transient failures |
+| `paths.py` | `TOOLS_DIR` and `REPO_ROOT` |
+| `platform.py` | OS and CPU architecture normalization |
+| `proc.py` | Captured, tee, and retrying subprocesses, `require_tools`, and `wait_until` |
+| `qt.py` | Qt kit discovery for host tools such as `qt-cmake` and `lupdate` |
+| `tool_version.py` | External-tool and `uv.lock` version lookup |
+| `xml.py` | XML parsing that rejects entity declarations |
 
-QGC-specific regex patterns for code analysis.
+Matching tests are in `tools/tests/` (`test_proc.py`, `test_io.py`, ...).
 
-```python
-from tools.common.patterns import (
-    FACT_MEMBER_PATTERN,        # Match: Fact _speedFact = ...
-    FACTGROUP_CLASS_PATTERN,    # Match: class VehicleGPSFactGroup : ...
-    MAVLINK_MSG_ID_PATTERN,     # Match: MAVLINK_MSG_ID_HEARTBEAT
-    PARAM_NAME_PATTERN,         # Match: "name": "latitude" in JSON
-    ACTIVE_VEHICLE_DIRECT_PATTERN,   # Match: activeVehicle()->method()
-    ACTIVE_VEHICLE_ASSIGN_PATTERN,   # Match: var = activeVehicle()
-    GET_PARAMETER_DIRECT_PATTERN,    # Match: getParameter()->method()
-    NULL_CHECK_PATTERNS,        # List of null-check pattern strings
-    make_query_pattern,         # Create filtered pattern from query
-)
-```
+## Bootstrapping Imports
 
-### file_traversal.py
-
-File discovery with proper filtering for QGC codebase.
-
-```python
-from tools.common.file_traversal import (
-    find_repo_root,      # Find .git root directory
-    find_cpp_files,      # Find .cc, .cpp, .h, .hpp files
-    find_header_files,   # Find .h, .hpp files only
-    find_source_files,   # Find .cc, .cpp files only
-    find_json_files,     # Find JSON files by pattern
-    should_skip_path,    # Check if path should be skipped
-    DEFAULT_SKIP_DIRS,   # {'build', 'libs', 'test', ...}
-)
-```
-
-### gh_actions.py
-
-Shared GitHub Actions API helpers (via `gh`) used by CI scripts.
+Top-level `tools/*.py` scripts import `common` directly. Entry scripts in subdirectories first insert
+`tools/` with one bare statement, which Ruff's import-position rule (E402) accepts:
 
 ```python
-from tools.common.gh_actions import (
-    gh,                        # Run gh command and capture output
-    list_workflow_runs_for_sha,# List workflow runs for commit SHA
-    list_run_artifacts,        # List artifacts for a workflow run
-)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # tools/ci/<package>/x.py
+
+import _bootstrap as _bootstrap
+from common.proc import run_captured
 ```
 
-## Usage Example
+`_bootstrap` installs the CI debug hooks; the redundant alias marks the import as intentional. Library
+modules without a `__main__` block don't touch `sys.path`. `tools/tests/test_bootstrap.py` enforces this.
 
-```python
-import sys
-from pathlib import Path
+CI sparse checkouts include all of `common/`, so a new module needs no workflow edit
+([rule](../ci/README.md#shared-code-and-bootstrapping)).
 
-# Add tools to path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+## Adding or Reusing Helpers
 
-from common.patterns import FACT_MEMBER_PATTERN, make_query_pattern
-from common.file_traversal import find_header_files, find_repo_root
+Search here first. Add shared code only when it has several consumers or centralizes a correctness boundary
+(safe extraction, retries, output encoding, platform normalization).
 
-# Search for Facts matching a query
-repo_root = find_repo_root()
-query_pattern = make_query_pattern(FACT_MEMBER_PATTERN, "lat")
-
-for header in find_header_files(repo_root / "src"):
-    content = header.read_text()
-    for match in query_pattern.finditer(content):
-        print(f"Found: {match.group(1)} in {header}")
-```
-
-## Adding New Patterns
-
-1. Add pattern to `patterns.py` with descriptive name and docstring
-2. Export from `__init__.py`
-3. Add tests if pattern is complex
+1. Use the narrowest existing module; create one only for a distinct concern.
+2. Defer optional packages to the function that needs them: scripts that run before `setup-python` import
+   these modules on the runner's Python (`tools/tests/test_stdlib_only.py`).
+3. Add it to the module's `__all__`, if it has one.
+4. Add tests under `tools/tests/`, then run `just test-python` and `just lint`.
