@@ -18,7 +18,7 @@ if ($Phase -eq 'Install') {
       Write-Error "Unable to resolve the current user's roaming application data directory"
       exit 1
     }
-    $settingsDir = Join-Path $settingsRoot "RobiotecGC"
+    $settingsDir = Join-Path $settingsRoot "Robiotec"
     $settingsMarker = Join-Path $settingsDir "installer-upgrade-test.txt"
     New-Item -ItemType Directory -Force -Path $settingsDir | Out-Null
     Set-Content -Path $settingsMarker -Value "preserve during upgrade"
