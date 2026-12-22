@@ -35,6 +35,8 @@ set(QGC_DISABLE_PX4_PLUGIN_FACTORY ON CACHE BOOL "Disable PX4 Plugin Factory" FO
 # ----------------------------------------------------------------------------
 # Android Platform
 # ----------------------------------------------------------------------------
+# CustomOptions caches this from the default QGC_PACKAGE_NAME before this file runs, so it must be set here too.
+set(QGC_ANDROID_PACKAGE_NAME "${QGC_PACKAGE_NAME}" CACHE STRING "Android package identifier" FORCE)
 set(QT_ANDROID_DEPLOYMENT_TYPE "Release" CACHE STRING "Android deployment type (empty or Release)" FORCE)
 set(QT_ANDROID_SIGN_APK ON CACHE BOOL "Enable APK signing" FORCE)
 
