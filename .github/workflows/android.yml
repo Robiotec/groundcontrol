@@ -66,6 +66,8 @@ jobs:
         matrix.fallback_runner
       }}
     timeout-minutes: 120
+    # Holds the release signing key. Each run that uses it waits for a reviewer's approval.
+    environment: ${{ matrix.primary && github.ref_type == 'tag' && 'android-signing' || '' }}
 
     # id-token/attestations scoped here: only the "Attest and Upload" step needs them.
     permissions:
@@ -150,6 +152,23 @@ jobs:
         if: ${{ env.QT_ANDROID_KEYSTORE_STORE_PASS == '' || !matrix.primary }}
         shell: bash
         run: python3 "${GITHUB_WORKSPACE}/tools/ci/android/android_sdk_helper.py" debug-keystore
+
+      - name: Restore Release Keystore
+        if: ${{ matrix.primary && github.ref_type == 'tag' }}
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -z "${KEYSTORE_BASE64}" || -z "${QT_ANDROID_KEYSTORE_STORE_PASS}" ]]; then
+            echo "::error::The android-signing environment has no release keystore."
+            exit 1
+          fi
+          keystore="${RUNNER_TEMP}/release.keystore"
+          (umask 077 && base64 --decode <<< "${KEYSTORE_BASE64}" > "${keystore}")
+          {
+            echo "QT_ANDROID_KEYSTORE_PATH=${keystore}"
+            echo "QT_ANDROID_KEYSTORE_ALIAS=robiotecgc"
+          } >> "${GITHUB_ENV}"
 
       # The emulator leg's APK, which is not published, runs QGC's simple boot test at every launch.
       - name: Configure

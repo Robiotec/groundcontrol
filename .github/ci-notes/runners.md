@@ -66,7 +66,7 @@ environments.
     cleanup failure, or job timeout cannot be inspected.
 - **Manual runs upload to no store** (Play Store and TestFlight run only for `push`). Artifacts are
   signed as a push build of the ref would be: `android.yml` signs its primary APK with the release
-  keystore on any ref when `ANDROID_KEYSTORE_PASSWORD` is set (denied only to PRs); `ios.yml` signs
+  keystore only on tags, after a reviewer approves the `android-signing` environment; `ios.yml` signs
   for the App Store only on a release tag with all App Store secrets and variables set. A dispatch
   on a tag that is not a `vX.Y.Z` tag on `Stable*` builds nothing
   ([release tags](platforms.md#release-tags)).
