@@ -14,3 +14,12 @@ set(CUSTOM_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/CustomPlugin.cc" "${CMAKE_CU
 set(CUSTOM_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/src" PARENT_SCOPE)
 
 set(CUSTOM_DEFINITIONS QGC_CUSTOM_BUILD CUSTOMHEADER="CustomPlugin.h" CUSTOMCLASS=CustomPlugin PARENT_SCOPE)
+
+# Android takes one package directory, so lay the Robiotec icon and splash screen over a copy of the stock one.
+if(ANDROID)
+    set(_robiotec_android_dir "${CMAKE_BINARY_DIR}/${QGC_CUSTOM_DIR}/android")
+    file(REMOVE_RECURSE "${_robiotec_android_dir}")
+    file(COPY "${CMAKE_SOURCE_DIR}/android/" DESTINATION "${_robiotec_android_dir}")
+    file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/android/" DESTINATION "${_robiotec_android_dir}")
+    set(QGC_ANDROID_PACKAGE_SOURCE_DIR "${_robiotec_android_dir}" PARENT_SCOPE)
+endif()
