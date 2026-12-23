@@ -20,6 +20,10 @@ if(ANDROID)
     set(_robiotec_android_dir "${CMAKE_BINARY_DIR}/${QGC_CUSTOM_DIR}/android")
     file(REMOVE_RECURSE "${_robiotec_android_dir}")
     file(COPY "${CMAKE_SOURCE_DIR}/android/" DESTINATION "${_robiotec_android_dir}")
-    file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/android/" DESTINATION "${_robiotec_android_dir}")
+    # Not file(COPY): it skips files whose timestamps match, and a fresh checkout gives both copies the same one.
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/android" "${_robiotec_android_dir}"
+        COMMAND_ERROR_IS_FATAL ANY
+    )
     set(QGC_ANDROID_PACKAGE_SOURCE_DIR "${_robiotec_android_dir}" PARENT_SCOPE)
 endif()
